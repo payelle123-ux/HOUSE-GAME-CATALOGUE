@@ -9,7 +9,7 @@ import {
   User,
   ExternalLink,
 } from "lucide-react";
-import { ShopInfo, SocialPlatforms } from "../types";
+import { NavTabId, ShopInfo, SocialPlatforms } from "../types";
 import { Logo } from "./Logo";
 
 interface FooterProps {
@@ -18,6 +18,7 @@ interface FooterProps {
   socialLinks?: SocialPlatforms;
   onOpenLogin: () => void;
   onOpenSettings: () => void;
+  onNavigateTab?: (tabId: NavTabId) => void;
 }
 
 const normalizeUrl = (url?: string): string => {
@@ -32,7 +33,19 @@ export const Footer: React.FC<FooterProps> = ({
   socialLinks,
   onOpenLogin,
   onOpenSettings,
+  onNavigateTab,
 }) => {
+  const footerLinks: Array<{ tab: NavTabId; href: string; label: string }> = [
+    { tab: "home", href: "/", label: "Accueil HOUSE GAME" },
+    { tab: "about", href: "/qui-sommes-nous", label: "Qui sommes-nous" },
+    { tab: "shop", href: "/boutique", label: "Boutique PS5 / PS4 / Xbox" },
+    { tab: "activities", href: "/activites", label: "Salle Gaming Yaoundé" },
+    { tab: "events", href: "/evenements", label: "HG Event" },
+    { tab: "campus", href: "/campus", label: "HG Campus" },
+    { tab: "service", href: "/reparation-console", label: "Réparation Consoles" },
+    { tab: "esport", href: "/esport", label: "Tournois eSport Cameroun" },
+    { tab: "blog", href: "/actualites", label: "Guides & Actualités" },
+  ];
   const payelleNum = shopInfo.phonePayelle || "+237 658 413 269";
   const gaetanNum = shopInfo.phoneGaetan || "+237 695 978 762";
   const florenceNum = shopInfo.phoneFlorence || "+237 694 853 477";
@@ -227,13 +240,35 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
         </div>
 
+        {/* Internal SEO Quick Links Bar */}
+        <nav
+          aria-label="Liens rapides HOUSE GAME Cameroun"
+          className="mt-8 border-t border-white/10 pt-5 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 font-['JetBrains_Mono'] text-[11px]"
+        >
+          {footerLinks.map((lnk) => (
+            <a
+              key={lnk.href}
+              href={lnk.href}
+              onClick={(e) => {
+                if (onNavigateTab) {
+                  e.preventDefault();
+                  onNavigateTab(lnk.tab);
+                }
+              }}
+              className="text-slate-400 hover:text-[#3E9BFF] transition-colors"
+            >
+              {lnk.label}
+            </a>
+          ))}
+        </nav>
+
         {/* Bottom copyright — Doublon "La qualité n'a pas de prix" supprimé */}
-        <div className="mt-10 border-t border-white/5 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-['JetBrains_Mono']">
+        <div className="mt-6 border-t border-white/5 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-['JetBrains_Mono']">
           <span className="text-slate-400">
-            © {new Date().getFullYear()} <strong className="text-white">House Game</strong> — Hub officiel du Gaming & de l'Esport. Tous droits réservés.
+            © {new Date().getFullYear()} <strong className="text-white">House Game Cameroun</strong> — Gaming Center, Boutique & eSport à Yaoundé. Tous droits réservés.
           </span>
           <span className="text-slate-500">
-            Cameroun • Contact : {emailAddr}
+            Yaoundé, Cameroun • Contact : {emailAddr}
           </span>
         </div>
       </div>

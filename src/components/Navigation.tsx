@@ -15,11 +15,12 @@ import {
   Star,
   Users,
   Swords,
-  Trophy,
+  BookOpen,
   Bot,
 } from "lucide-react";
 import { CustomTab, NavTabId } from "../types";
 import { sfx } from "../services/soundEffects";
+import { getCanonicalPath } from "../services/seoService";
 
 interface NavigationProps {
   activeTab: NavTabId;
@@ -91,6 +92,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       badge: pendingEsportCount && pendingEsportCount > 0 ? pendingEsportCount : undefined,
       color: "text-[#00FF88]",
     },
+    {
+      id: "blog",
+      label: "ACTUALITÉS",
+      icon: BookOpen,
+      color: "text-amber-300",
+    },
     ...(isAdmin
       ? [
           {
@@ -135,13 +142,17 @@ export const Navigation: React.FC<NavigationProps> = ({
           {officialTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
+            const href = getCanonicalPath(tab.id);
 
             return (
-              <button
+              <a
                 key={tab.id}
                 id={`nav-tab-${tab.id}`}
+                href={href}
+                aria-current={isActive ? "page" : undefined}
                 onMouseEnter={() => sfx.playHover()}
-                onClick={() => {
+                onClick={(e) => {
+                  e.preventDefault();
                   sfx.playTabSwitch();
                   onSelectTab(tab.id);
                 }}
@@ -176,7 +187,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 {isActive && (
                   <span className="absolute -bottom-2.5 left-1/2 h-[3.5px] w-12 -translate-x-1/2 rounded-t-full bg-gradient-to-r from-[#FF4438] via-purple-500 to-[#3E9BFF] shadow-[0_0_14px_#FF4438] animate-pulse" />
                 )}
-              </button>
+              </a>
             );
           })}
 

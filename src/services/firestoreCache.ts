@@ -38,60 +38,142 @@ interface CacheRecord<T> {
   expiresAt: number;
 }
 
+const READ_COOLDOWN_SS_KEY = "hg_fs_read_cooldown_until";
+const WRITE_COOLDOWN_SS_KEY = "hg_fs_write_cooldown_until";
+
 class FirestoreCacheManager {
   private memCache = new Map<string, CacheRecord<unknown>>();
   private inflight = new Map<string, Promise<unknown>>();
   private quotaCooldownUntil = 0;
+  private writeQuotaCooldownUntil = 0;
+  private lastQuotaWarnAt = 0;
   private bc: BroadcastChannel | null = null;
 
   constructor() {
-    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+    if (typeof window !== "undefined") {
       try {
-        this.bc = new BroadcastChannel("hg_firestore_cache_sync");
-        this.bc.onmessage = (event) => {
-          if (event.data?.type === "invalidate" && typeof event.data.key === "string") {
-            this.memCache.delete(event.data.key);
-          }
-        };
+        const savedRead = Number(sessionStorage.getItem(READ_COOLDOWN_SS_KEY) || "0");
+        const savedWrite = Number(sessionStorage.getItem(WRITE_COOLDOWN_SS_KEY) || "0");
+        const now = Date.now();
+        if (Number.isFinite(savedRead) && savedRead > now) {
+          this.quotaCooldownUntil = savedRead;
+        }
+        if (Number.isFinite(savedWrite) && savedWrite > now) {
+          this.writeQuotaCooldownUntil = savedWrite;
+        }
       } catch {
         // ignore
+      }
+      if ("BroadcastChannel" in window) {
+        try {
+          this.bc = new BroadcastChannel("hg_firestore_cache_sync");
+          this.bc.onmessage = (event) => {
+            if (event.data?.type === "invalidate" && typeof event.data.key === "string") {
+              this.memCache.delete(event.data.key);
+            }
+          };
+        } catch {
+          // ignore
+        }
       }
     }
   }
 
   /**
-   * Check if Firestore quota is currently in backoff cooldown
+   * Check if Firestore read/general quota is currently in backoff cooldown
    */
   public isQuotaCoolingDown(): boolean {
     return Date.now() < this.quotaCooldownUntil;
   }
 
   /**
+   * Check if Firestore write quota is currently in backoff cooldown
+   */
+  public isWriteQuotaCoolingDown(): boolean {
+    const now = Date.now();
+    return now < this.writeQuotaCooldownUntil || now < this.quotaCooldownUntil;
+  }
+
+  /**
+   * Clear active quota cooldowns (e.g. manual admin retry)
+   */
+  public clearQuotaCooldown(): void {
+    this.quotaCooldownUntil = 0;
+    this.writeQuotaCooldownUntil = 0;
+    try {
+      sessionStorage.removeItem(READ_COOLDOWN_SS_KEY);
+      sessionStorage.removeItem(WRITE_COOLDOWN_SS_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
    * Set quota cooldown when 429/Quota limit exceeded is detected
    */
-  public markQuotaExceeded(durationMs: number = 30 * 60 * 1000): void {
-    this.quotaCooldownUntil = Date.now() + durationMs;
-    console.warn(
-      `[HouseGame Cache] Quota Firestore atteint. Mode sécurisé activé pour ${Math.round(
-        durationMs / 60000
-      )} min. Utilisation transparente du cache local.`
-    );
+  public markQuotaExceeded(
+    durationMs: number = 30 * 60 * 1000,
+    kind: "read" | "write" | "all" = "all"
+  ): void {
+    const now = Date.now();
+    const until = now + durationMs;
+    if (kind === "write") {
+      this.writeQuotaCooldownUntil = Math.max(this.writeQuotaCooldownUntil, until);
+      try {
+        sessionStorage.setItem(WRITE_COOLDOWN_SS_KEY, String(this.writeQuotaCooldownUntil));
+      } catch {
+        // ignore
+      }
+    } else if (kind === "read") {
+      this.quotaCooldownUntil = Math.max(this.quotaCooldownUntil, until);
+      try {
+        sessionStorage.setItem(READ_COOLDOWN_SS_KEY, String(this.quotaCooldownUntil));
+      } catch {
+        // ignore
+      }
+    } else {
+      this.quotaCooldownUntil = Math.max(this.quotaCooldownUntil, until);
+      this.writeQuotaCooldownUntil = Math.max(this.writeQuotaCooldownUntil, until);
+      try {
+        sessionStorage.setItem(READ_COOLDOWN_SS_KEY, String(this.quotaCooldownUntil));
+        sessionStorage.setItem(WRITE_COOLDOWN_SS_KEY, String(this.writeQuotaCooldownUntil));
+      } catch {
+        // ignore
+      }
+    }
+
+    if (now - this.lastQuotaWarnAt > 60_000) {
+      this.lastQuotaWarnAt = now;
+      console.warn(
+        `[HouseGame Cache] Quota Firestore atteint (${kind}). Mode cache local activé pour ${Math.round(
+          durationMs / 60000
+        )} min.`
+      );
+    }
   }
 
   /**
    * Detects if error is a Firestore Quota / Resource Exhausted error
    */
-  public isQuotaError(error: unknown): boolean {
+  public isQuotaError(error: unknown, kind: "read" | "write" | "all" = "all"): boolean {
     if (!error) return false;
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+    const code = String((error as any)?.code || "").toLowerCase();
     const isExceeded =
-      msg.includes("Quota limit exceeded") ||
-      msg.includes("Quota exceeded") ||
+      code === "resource-exhausted" ||
+      msg.includes("resource-exhausted") ||
+      msg.includes("resource_exhausted") ||
+      msg.includes("quota limit exceeded") ||
+      msg.includes("quota exceeded") ||
       msg.includes("quota metric") ||
-      msg.includes("RESOURCE_EXHAUSTED") ||
       msg.includes("429");
     if (isExceeded) {
-      this.markQuotaExceeded();
+      const detectedKind: "read" | "write" | "all" = msg.includes("write units")
+        ? "write"
+        : msg.includes("read units")
+        ? "read"
+        : kind;
+      this.markQuotaExceeded(30 * 60 * 1000, detectedKind);
     }
     return isExceeded;
   }
@@ -167,7 +249,11 @@ class FirestoreCacheManager {
       try {
         localStorage.setItem(storageKey, JSON.stringify(data));
       } catch {
-        // LocalStorage quota may be reached for very large items
+        try {
+          localStorage.removeItem(storageKey);
+        } catch {
+          // ignore
+        }
       }
     }
   }

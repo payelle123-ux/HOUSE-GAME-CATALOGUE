@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { MessageCircle, ShoppingBag, Eye, Pencil, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import { Product, ShopInfo } from "../types";
 import { formatPrice, buildWhatsAppProductUrl } from "../services/storage";
+import { getCanonicalPath } from "../services/seoService";
 import { sfx } from "../services/soundEffects";
 
 interface ProductCardProps {
@@ -113,8 +114,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {product.image ? (
           <img
             src={product.image}
-            alt={product.name}
+            alt={`${product.name} - ${product.category || "Gaming"} disponible chez HOUSE GAME Yaoundé Cameroun`}
             loading="lazy"
+            decoding="async"
             className="h-full w-full object-cover img-gaming-zoom"
           />
         ) : (
@@ -170,15 +172,19 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         </div>
 
         {/* Name */}
-        <h3
-          onClick={() => {
-            sfx.playClick();
-            onSelect(product);
-          }}
-          className="mb-1.5 cursor-pointer font-['Chakra_Petch'] text-base font-semibold text-white transition hover:text-[#3E9BFF] line-clamp-1"
-          title={product.name}
-        >
-          {product.name}
+        <h3 className="mb-1.5 font-['Chakra_Petch'] text-base font-semibold text-white transition hover:text-[#3E9BFF] line-clamp-1">
+          <a
+            href={getCanonicalPath("shop", { product })}
+            onClick={(e) => {
+              e.preventDefault();
+              sfx.playClick();
+              onSelect(product);
+            }}
+            title={product.name}
+            className="block"
+          >
+            {product.name}
+          </a>
         </h3>
 
         {/* Short Description */}

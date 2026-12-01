@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { HouseGameLogo } from "./HouseGameLogo";
 
 interface PageLoaderProps {
@@ -9,13 +9,18 @@ export const PageLoader: React.FC<PageLoaderProps> = ({ onComplete }) => {
   const [progress, setProgress] = useState(12);
   const [isDone, setIsDone] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   useEffect(() => {
     // Check if shown in this session already
     const hasLoaded = sessionStorage.getItem("hg_boot_shown");
     if (hasLoaded) {
       setIsDone(true);
-      if (onComplete) onComplete();
+      onCompleteRef.current?.();
       return;
     }
 
@@ -31,23 +36,26 @@ export const PageLoader: React.FC<PageLoaderProps> = ({ onComplete }) => {
     }, 90);
 
     return () => clearInterval(interval);
-  }, [onComplete]);
+  }, []);
 
   useEffect(() => {
     if (progress === 100 && !isDone) {
       sessionStorage.setItem("hg_boot_shown", "true");
+      let doneTimer: ReturnType<typeof setTimeout> | null = null;
       const fadeTimer = setTimeout(() => {
         setIsFadingOut(true);
-        const doneTimer = setTimeout(() => {
+        doneTimer = setTimeout(() => {
           setIsDone(true);
-          if (onComplete) onComplete();
+          onCompleteRef.current?.();
         }, 300);
-        return () => clearTimeout(doneTimer);
       }, 150);
 
-      return () => clearTimeout(fadeTimer);
+      return () => {
+        clearTimeout(fadeTimer);
+        if (doneTimer) clearTimeout(doneTimer);
+      };
     }
-  }, [progress, isDone, onComplete]);
+  }, [progress, isDone]);
 
   if (isDone) return null;
 
@@ -56,7 +64,7 @@ export const PageLoader: React.FC<PageLoaderProps> = ({ onComplete }) => {
       onClick={() => {
         setIsDone(true);
         sessionStorage.setItem("hg_boot_shown", "true");
-        if (onComplete) onComplete();
+        onCompleteRef.current?.();
       }}
       className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#07090E] transition-opacity duration-300 cursor-pointer ${
         isFadingOut ? "opacity-0 pointer-events-none" : "opacity-100"

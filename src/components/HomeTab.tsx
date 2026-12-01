@@ -439,8 +439,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         <div className="relative w-full overflow-hidden bg-black/90 flex items-center justify-center">
           <img
             src={currentBanner}
-            alt="House Game - Entreprise de Divertissement, Loisirs, Éducation par le jeu vidéo"
+            alt="HOUSE GAME Cameroun - Salle de jeux vidéo, Boutique PS5 PS4 et Tournois eSport à Yaoundé"
             referrerPolicy="no-referrer"
+            fetchPriority="high"
+            decoding="async"
             className="w-full h-auto object-contain cursor-pointer transition-transform duration-500 group-hover:scale-[1.01]"
             onClick={() => setIsLightboxOpen(true)}
             title="Cliquer pour afficher la bannière en haute définition"
@@ -484,23 +486,25 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
         <img
           src={homeContent.bannerImage || OFFICIAL_BANNER_SRC}
-          alt="House Game Universe"
+          alt="Univers Gaming Center & Arène eSport HOUSE GAME Yaoundé Cameroun"
+          loading="lazy"
+          decoding="async"
           className="absolute inset-0 h-full w-full object-cover object-center opacity-25 mix-blend-luminosity filter saturate-150 transition-transform duration-700 group-hover:scale-105"
         />
 
         <div className="relative z-20 max-w-3xl p-6 sm:p-10 lg:p-12 space-y-5">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#FF4438]/40 bg-[#FF4438]/10 px-3.5 py-1.5 font-['JetBrains_Mono'] text-xs font-bold text-[#FF4438] shadow-[0_0_15px_rgba(255,68,56,0.25)]">
             <span className="h-2 w-2 rounded-full bg-[#FF4438] animate-pulse" />
-            <span>HOUSE GAME • HUB GAMING OFFICIEL</span>
+            <span>HOUSE GAME CAMEROUN • YAOUNDÉ (TOTAL JOUVENCE)</span>
           </div>
 
           <h1 className="font-['Orbitron'] text-2xl sm:text-4xl lg:text-5xl font-black text-white leading-tight hover-glitch transition-all cursor-default">
-            {homeContent.heroTitle || "L'UNIVERS ULTIME DU GAMING & DE L'ESPORT"}
+            {homeContent.heroTitle || "HOUSE GAME CAMEROUN — GAMING CENTER, BOUTIQUE PS5/PS4 & ESPORT À YAOUNDÉ"}
           </h1>
 
           <p className="font-['Chakra_Petch'] text-sm sm:text-base text-[#A0AEC0] leading-relaxed max-w-2xl">
             {homeContent.heroSubtitle ||
-              "Vente de consoles & accessoires neufs et certifiés, atelier de réparation haute précision, et tournois Esport d'envergure."}
+              "Salle de jeux vidéo à Yaoundé, vente de consoles PS5, PS4, PS3, Xbox & Nintendo, accessoires gaming certifiés, réparation consoles et tournois eSport au Cameroun."}
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-3">
@@ -680,7 +684,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                         {partner.logo ? (
                           <img
                             src={partner.logo}
-                            alt={partner.name}
+                            alt={`Logo partenaire ${partner.name} - HOUSE GAME Cameroun`}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
                           />

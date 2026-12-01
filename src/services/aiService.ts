@@ -7,6 +7,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { handleFirestoreError, OperationType } from "./firebaseService";
+import { firestoreCache, SingletonSubscription } from "./firestoreCache";
 import {
   AiAdminRoleAssignment,
   AiConfig,
@@ -126,37 +127,62 @@ function stripUndefined<T extends Record<string, any>>(obj: T): T {
   return out as T;
 }
 
-// ==================== FIRESTORE SUBSCRIPTIONS & CRUD ====================
+// ==================== FIRESTORE SUBSCRIPTIONS & CRUD (WITH QUOTA PROTECTION) ====================
+
+const AI_CONFIG_KEY = "hg_ai_config_v1";
+const AI_KNOWLEDGE_KEY = "hg_ai_knowledge_v1";
+const AI_CONVERSATIONS_KEY = "hg_ai_conversations_v1";
+const AI_CAMPAIGNS_KEY = "hg_ai_campaigns_v1";
+const AI_ROLES_KEY = "hg_ai_roles_v1";
+const AI_CACHE_TTL = 10 * 60 * 1000;
+
+function loadCachedAiValue<T>(cacheKey: string, storageKey: string, fallback: T): T {
+  const cached = firestoreCache.get<T>(cacheKey, storageKey, AI_CACHE_TTL);
+  if (cached?.data !== undefined && cached.data !== null) {
+    return cached.data;
+  }
+  return fallback;
+}
+
+const aiConfigSub = new SingletonSubscription<AiConfig>("ai_config");
+const aiKnowledgeSub = new SingletonSubscription<AiKnowledgeItem[]>("ai_knowledge");
+const aiConversationsSub = new SingletonSubscription<AiConversation[]>("ai_conversations");
+const aiCampaignsSub = new SingletonSubscription<AiMarketingCampaign[]>("ai_marketing_campaigns");
+const aiRolesSub = new SingletonSubscription<AiAdminRoleAssignment[]>("ai_roles");
 
 export function subscribeToAiConfig(
   onUpdate: (config: AiConfig) => void,
   onError?: (err: unknown) => void
 ) {
-  const ref = doc(db, "ai_config", "main");
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as Partial<AiConfig>;
-        onUpdate({
-          ...DEFAULT_AI_CONFIG,
-          ...data,
-          id: "main",
-        });
-      } else {
-        onUpdate(DEFAULT_AI_CONFIG);
-      }
+  const initial = loadCachedAiValue<AiConfig>("ai_config", AI_CONFIG_KEY, DEFAULT_AI_CONFIG);
+  return aiConfigSub.subscribe(
+    onUpdate,
+    (emit) => {
+      const ref = doc(db, "ai_config", "main");
+      return onSnapshot(
+        ref,
+        (snap) => {
+          const next: AiConfig = snap.exists()
+            ? { ...DEFAULT_AI_CONFIG, ...(snap.data() as Partial<AiConfig>), id: "main" }
+            : DEFAULT_AI_CONFIG;
+          firestoreCache.set("ai_config", next, AI_CACHE_TTL, AI_CONFIG_KEY);
+          emit(next);
+        },
+        (err) => {
+          firestoreCache.isQuotaError(err, "read");
+          console.warn("ai_config snapshot err:", err);
+          emit(loadCachedAiValue<AiConfig>("ai_config", AI_CONFIG_KEY, DEFAULT_AI_CONFIG));
+          onError?.(err);
+        }
+      );
     },
-    (err) => {
-      console.warn("ai_config snapshot err:", err);
-      onError?.(err);
-    }
+    initial
   );
 }
 
 export async function saveAiConfigCloud(config: AiConfig): Promise<void> {
   const path = "ai_config/main";
-  const payload = stripUndefined({
+  const payload: AiConfig = stripUndefined({
     id: "main",
     enabled: Boolean(config.enabled),
     assistantName: String(config.assistantName || "HOUSE GAME AI").slice(0, 80),
@@ -167,11 +193,20 @@ export async function saveAiConfigCloud(config: AiConfig): Promise<void> {
     updatedAt: Date.now(),
     updatedBy: String(config.updatedBy || "admin").slice(0, 120),
   });
+
+  firestoreCache.set("ai_config", payload, AI_CACHE_TTL, AI_CONFIG_KEY);
+  aiConfigSub.updateLocally(payload);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await setDoc(doc(db, "ai_config", "main"), payload, { merge: true });
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.WRITE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 
@@ -179,18 +214,27 @@ export function subscribeToAiKnowledge(
   onUpdate: (items: AiKnowledgeItem[]) => void,
   onError?: (err: unknown) => void
 ) {
-  return onSnapshot(
-    collection(db, "ai_knowledge"),
-    (snap) => {
-      const items = snap.docs
-        .map((d) => ({ ...(d.data() as AiKnowledgeItem), id: d.id }))
-        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-      onUpdate(items);
-    },
-    (err) => {
-      console.warn("ai_knowledge snapshot err:", err);
-      onError?.(err);
-    }
+  const initial = loadCachedAiValue<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, []);
+  return aiKnowledgeSub.subscribe(
+    onUpdate,
+    (emit) =>
+      onSnapshot(
+        collection(db, "ai_knowledge"),
+        (snap) => {
+          const items = snap.docs
+            .map((d) => ({ ...(d.data() as AiKnowledgeItem), id: d.id }))
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          firestoreCache.set("ai_knowledge", items, AI_CACHE_TTL, AI_KNOWLEDGE_KEY);
+          emit(items);
+        },
+        (err) => {
+          firestoreCache.isQuotaError(err, "read");
+          console.warn("ai_knowledge snapshot err:", err);
+          emit(loadCachedAiValue<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, []));
+          onError?.(err);
+        }
+      ),
+    initial
   );
 }
 
@@ -198,7 +242,7 @@ export async function saveAiKnowledgeItemCloud(item: AiKnowledgeItem): Promise<v
   const id = sanitizeId(item.id, "know");
   const path = `ai_knowledge/${id}`;
   const now = Date.now();
-  const payload = stripUndefined({
+  const payload: AiKnowledgeItem = stripUndefined({
     id,
     title: String(item.title || "Information").slice(0, 160),
     category: String(item.category || "faq").slice(0, 50) as AiKnowledgeCategory,
@@ -209,22 +253,46 @@ export async function saveAiKnowledgeItemCloud(item: AiKnowledgeItem): Promise<v
     updatedAt: now,
     updatedBy: item.updatedBy ? String(item.updatedBy).slice(0, 120) : "admin",
   });
+
+  const current = loadCachedAiValue<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, []);
+  const updated = [payload, ...current.filter((x) => x.id !== id)].sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+  firestoreCache.set("ai_knowledge", updated, AI_CACHE_TTL, AI_KNOWLEDGE_KEY);
+  aiKnowledgeSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await setDoc(doc(db, "ai_knowledge", id), payload);
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.WRITE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 
 export async function deleteAiKnowledgeItemCloud(itemId: string): Promise<void> {
   const id = sanitizeId(itemId, "know");
   const path = `ai_knowledge/${id}`;
+
+  const current = loadCachedAiValue<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, []);
+  const updated = current.filter((x) => x.id !== id);
+  firestoreCache.set("ai_knowledge", updated, AI_CACHE_TTL, AI_KNOWLEDGE_KEY);
+  aiKnowledgeSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await deleteDoc(doc(db, "ai_knowledge", id));
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.DELETE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 
@@ -232,18 +300,27 @@ export function subscribeToAiConversations(
   onUpdate: (conversations: AiConversation[]) => void,
   onError?: (err: unknown) => void
 ) {
-  return onSnapshot(
-    collection(db, "ai_conversations"),
-    (snap) => {
-      const list = snap.docs
-        .map((d) => ({ ...(d.data() as AiConversation), id: d.id }))
-        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-      onUpdate(list);
-    },
-    (err) => {
-      console.warn("ai_conversations snapshot err:", err);
-      onError?.(err);
-    }
+  const initial = loadCachedAiValue<AiConversation[]>("ai_conversations", AI_CONVERSATIONS_KEY, []);
+  return aiConversationsSub.subscribe(
+    onUpdate,
+    (emit) =>
+      onSnapshot(
+        collection(db, "ai_conversations"),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({ ...(d.data() as AiConversation), id: d.id }))
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          firestoreCache.set("ai_conversations", list, AI_CACHE_TTL, AI_CONVERSATIONS_KEY);
+          emit(list);
+        },
+        (err) => {
+          firestoreCache.isQuotaError(err, "read");
+          console.warn("ai_conversations snapshot err:", err);
+          emit(loadCachedAiValue<AiConversation[]>("ai_conversations", AI_CONVERSATIONS_KEY, []));
+          onError?.(err);
+        }
+      ),
+    initial
   );
 }
 
@@ -253,7 +330,7 @@ export async function saveAiConversationCloud(conv: AiConversation): Promise<voi
   const messages = (Array.isArray(conv.messages) ? conv.messages : []).slice(-180).map((m) =>
     stripUndefined({
       id: String(m.id || `m_${Date.now()}`),
-      sender: m.sender === "user" ? "user" : "ai",
+      sender: (m.sender === "user" ? "user" : "ai") as "user" | "ai",
       text: String(m.text || "").slice(0, 3500),
       timestamp: Number(m.timestamp) || Date.now(),
       suggestedTab: m.suggestedTab ?? null,
@@ -263,7 +340,7 @@ export async function saveAiConversationCloud(conv: AiConversation): Promise<voi
     })
   );
 
-  const payload = stripUndefined({
+  const payload: AiConversation = stripUndefined({
     id,
     visitorLabel: String(conv.visitorLabel || "Visiteur Web").slice(0, 120),
     channel: conv.channel === "whatsapp" ? "whatsapp" : "web",
@@ -281,22 +358,45 @@ export async function saveAiConversationCloud(conv: AiConversation): Promise<voi
     notes: conv.notes ? String(conv.notes).slice(0, 1000) : undefined,
   });
 
+  const current = loadCachedAiValue<AiConversation[]>("ai_conversations", AI_CONVERSATIONS_KEY, []);
+  const updated = [payload, ...current.filter((x) => x.id !== id)]
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, 50);
+  firestoreCache.set("ai_conversations", updated, AI_CACHE_TTL, AI_CONVERSATIONS_KEY);
+  aiConversationsSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await setDoc(doc(db, "ai_conversations", id), payload);
   } catch (err) {
+    firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.WRITE, path);
-    throw err;
+    // Do not throw on conversation logging so chat UX stays uninterrupted during quota exhaustion
   }
 }
 
 export async function deleteAiConversationCloud(convId: string): Promise<void> {
   const id = sanitizeId(convId, "conv");
   const path = `ai_conversations/${id}`;
+
+  const current = loadCachedAiValue<AiConversation[]>("ai_conversations", AI_CONVERSATIONS_KEY, []);
+  const updated = current.filter((x) => x.id !== id);
+  firestoreCache.set("ai_conversations", updated, AI_CACHE_TTL, AI_CONVERSATIONS_KEY);
+  aiConversationsSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await deleteDoc(doc(db, "ai_conversations", id));
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.DELETE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 
@@ -304,18 +404,27 @@ export function subscribeToAiCampaigns(
   onUpdate: (campaigns: AiMarketingCampaign[]) => void,
   onError?: (err: unknown) => void
 ) {
-  return onSnapshot(
-    collection(db, "ai_marketing_campaigns"),
-    (snap) => {
-      const list = snap.docs
-        .map((d) => ({ ...(d.data() as AiMarketingCampaign), id: d.id }))
-        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-      onUpdate(list);
-    },
-    (err) => {
-      console.warn("ai_marketing_campaigns snapshot err:", err);
-      onError?.(err);
-    }
+  const initial = loadCachedAiValue<AiMarketingCampaign[]>("ai_marketing_campaigns", AI_CAMPAIGNS_KEY, []);
+  return aiCampaignsSub.subscribe(
+    onUpdate,
+    (emit) =>
+      onSnapshot(
+        collection(db, "ai_marketing_campaigns"),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({ ...(d.data() as AiMarketingCampaign), id: d.id }))
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          firestoreCache.set("ai_marketing_campaigns", list, AI_CACHE_TTL, AI_CAMPAIGNS_KEY);
+          emit(list);
+        },
+        (err) => {
+          firestoreCache.isQuotaError(err, "read");
+          console.warn("ai_marketing_campaigns snapshot err:", err);
+          emit(loadCachedAiValue<AiMarketingCampaign[]>("ai_marketing_campaigns", AI_CAMPAIGNS_KEY, []));
+          onError?.(err);
+        }
+      ),
+    initial
   );
 }
 
@@ -323,7 +432,7 @@ export async function saveAiCampaignCloud(campaign: AiMarketingCampaign): Promis
   const id = sanitizeId(campaign.id, "camp");
   const path = `ai_marketing_campaigns/${id}`;
   const now = Date.now();
-  const payload = stripUndefined({
+  const payload: AiMarketingCampaign = stripUndefined({
     id,
     title: String(campaign.title || "Campagne HOUSE GAME").slice(0, 180),
     channel: campaign.channel || "whatsapp_group",
@@ -344,22 +453,46 @@ export async function saveAiCampaignCloud(campaign: AiMarketingCampaign): Promis
     createdBy: campaign.createdBy ? String(campaign.createdBy).slice(0, 120) : undefined,
     approvedBy: campaign.approvedBy ? String(campaign.approvedBy).slice(0, 120) : undefined,
   });
+
+  const current = loadCachedAiValue<AiMarketingCampaign[]>("ai_marketing_campaigns", AI_CAMPAIGNS_KEY, []);
+  const updated = [payload, ...current.filter((x) => x.id !== id)].sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+  firestoreCache.set("ai_marketing_campaigns", updated, AI_CACHE_TTL, AI_CAMPAIGNS_KEY);
+  aiCampaignsSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await setDoc(doc(db, "ai_marketing_campaigns", id), payload);
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.WRITE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 
 export async function deleteAiCampaignCloud(campaignId: string): Promise<void> {
   const id = sanitizeId(campaignId, "camp");
   const path = `ai_marketing_campaigns/${id}`;
+
+  const current = loadCachedAiValue<AiMarketingCampaign[]>("ai_marketing_campaigns", AI_CAMPAIGNS_KEY, []);
+  const updated = current.filter((x) => x.id !== id);
+  firestoreCache.set("ai_marketing_campaigns", updated, AI_CACHE_TTL, AI_CAMPAIGNS_KEY);
+  aiCampaignsSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await deleteDoc(doc(db, "ai_marketing_campaigns", id));
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.DELETE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 
@@ -367,18 +500,27 @@ export function subscribeToAiRoles(
   onUpdate: (roles: AiAdminRoleAssignment[]) => void,
   onError?: (err: unknown) => void
 ) {
-  return onSnapshot(
-    collection(db, "ai_roles"),
-    (snap) => {
-      const list = snap.docs
-        .map((d) => ({ ...(d.data() as AiAdminRoleAssignment), id: d.id }))
-        .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-      onUpdate(list);
-    },
-    (err) => {
-      console.warn("ai_roles snapshot err:", err);
-      onError?.(err);
-    }
+  const initial = loadCachedAiValue<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, []);
+  return aiRolesSub.subscribe(
+    onUpdate,
+    (emit) =>
+      onSnapshot(
+        collection(db, "ai_roles"),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({ ...(d.data() as AiAdminRoleAssignment), id: d.id }))
+            .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+          firestoreCache.set("ai_roles", list, AI_CACHE_TTL, AI_ROLES_KEY);
+          emit(list);
+        },
+        (err) => {
+          firestoreCache.isQuotaError(err, "read");
+          console.warn("ai_roles snapshot err:", err);
+          emit(loadCachedAiValue<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, []));
+          onError?.(err);
+        }
+      ),
+    initial
   );
 }
 
@@ -386,7 +528,7 @@ export async function saveAiRoleCloud(roleItem: AiAdminRoleAssignment): Promise<
   const id = sanitizeId(roleItem.id, "role");
   const path = `ai_roles/${id}`;
   const now = Date.now();
-  const payload = stripUndefined({
+  const payload: AiAdminRoleAssignment = stripUndefined({
     id,
     email: String(roleItem.email || "").trim().toLowerCase().slice(0, 180),
     displayName: String(roleItem.displayName || "Opérateur").slice(0, 120),
@@ -395,22 +537,46 @@ export async function saveAiRoleCloud(roleItem: AiAdminRoleAssignment): Promise<
     createdAt: roleItem.createdAt || now,
     updatedAt: now,
   });
+
+  const current = loadCachedAiValue<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, []);
+  const updated = [...current.filter((x) => x.id !== id), payload].sort(
+    (a, b) => (a.createdAt || 0) - (b.createdAt || 0)
+  );
+  firestoreCache.set("ai_roles", updated, AI_CACHE_TTL, AI_ROLES_KEY);
+  aiRolesSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await setDoc(doc(db, "ai_roles", id), payload);
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.WRITE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 
 export async function deleteAiRoleCloud(roleId: string): Promise<void> {
   const id = sanitizeId(roleId, "role");
   const path = `ai_roles/${id}`;
+
+  const current = loadCachedAiValue<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, []);
+  const updated = current.filter((x) => x.id !== id);
+  firestoreCache.set("ai_roles", updated, AI_CACHE_TTL, AI_ROLES_KEY);
+  aiRolesSub.updateLocally(updated);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     await deleteDoc(doc(db, "ai_roles", id));
   } catch (err) {
+    const isQuota = firestoreCache.isQuotaError(err, "write");
     handleFirestoreError(err, OperationType.DELETE, path);
-    throw err;
+    if (!isQuota) throw err;
   }
 }
 

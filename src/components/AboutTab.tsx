@@ -129,7 +129,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({
     }
     try {
       setPhotoError(null);
-      const compressed = await compressImage(file, 1200, 0.82);
+      const compressed = await compressImage(file, 900, 0.72);
       setPhotoUrl(compressed);
     } catch {
       setPhotoError("Erreur lors de l'importation de l'image.");
@@ -197,7 +197,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({
     }
     try {
       setMemberError(null);
-      const compressed = await compressImage(file, 800, 0.85);
+      const compressed = await compressImage(file, 600, 0.75);
       setMemberPhotoUrl(compressed);
     } catch {
       setMemberError("Erreur lors de l'importation de la photo.");
@@ -381,7 +381,9 @@ export const AboutTab: React.FC<AboutTabProps> = ({
                   >
                     <img
                       src={photo.imageUrl}
-                      alt={photo.title}
+                      alt={`${photo.title} — Salle de jeux vidéo HOUSE GAME Yaoundé Cameroun`}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
@@ -516,7 +518,9 @@ export const AboutTab: React.FC<AboutTabProps> = ({
                     {member.photoUrl ? (
                       <img
                         src={member.photoUrl}
-                        alt={member.name}
+                        alt={`${member.name} — ${member.role || "Équipe"} HOUSE GAME Yaoundé`}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
                       />

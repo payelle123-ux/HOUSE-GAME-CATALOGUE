@@ -15,6 +15,7 @@ import { db } from "../lib/firebase";
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   deleteDoc,
   onSnapshot,
@@ -46,6 +47,11 @@ const COLL_LOGS = "esport_logs";
 // Banner & Logo Storage Key
 const BANNER_CONFIG_KEY = "hg_esport_banner_config_v3";
 
+export interface EsportPartnerLogo {
+  name: string;
+  logoUrl: string;
+}
+
 export interface EsportBannerConfig {
   logoUrl: string; // Custom logo Data URL or URL (empty = default House Game logo)
   bgImageUrl?: string; // Custom banner background image Data URL or URL
@@ -53,6 +59,27 @@ export interface EsportBannerConfig {
   subtitle?: string;
   description?: string;
   badgeText?: string;
+  partnerLogos?: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo];
+}
+
+export const DEFAULT_PARTNER_LOGOS: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] = [
+  { name: "", logoUrl: "" },
+  { name: "", logoUrl: "" },
+  { name: "", logoUrl: "" },
+];
+
+export function normalizePartnerLogos(
+  raw?: unknown
+): [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] {
+  const arr = Array.isArray(raw) ? raw : [];
+  const slot = (i: number): EsportPartnerLogo => {
+    const item = arr[i] as Partial<EsportPartnerLogo> | undefined;
+    return {
+      name: typeof item?.name === "string" ? item.name.slice(0, 60) : "",
+      logoUrl: typeof item?.logoUrl === "string" ? item.logoUrl : "",
+    };
+  };
+  return [slot(0), slot(1), slot(2)];
 }
 
 export const DEFAULT_ESPORT_BANNER_CONFIG: EsportBannerConfig = {
@@ -63,25 +90,123 @@ export const DEFAULT_ESPORT_BANNER_CONFIG: EsportBannerConfig = {
   description:
     "Plateforme officielle de compétition de jeux vidéo au Cameroun. Retrouvez les championnats majeurs sur EA SPORTS FC 27, Tekken 8 et Naruto Storm Connections. Inscrivez-vous, obtenez votre licence numérique certifiée HOUSE GAME ID, consultez les classements officiels et hissez-vous sur le podium.",
   badgeText: "CIRCUIT OFFICIEL HOUSE GAME ESPORT • CAMEROUN",
+  partnerLogos: DEFAULT_PARTNER_LOGOS,
 };
 
+let memBannerConfig: EsportBannerConfig | null = null;
+const bannerConfigSubscribers = new Set<(config: EsportBannerConfig) => void>();
+
 export function loadEsportBannerConfig(): EsportBannerConfig {
+  if (memBannerConfig) return memBannerConfig;
   try {
     const raw = localStorage.getItem(BANNER_CONFIG_KEY);
     if (!raw) return DEFAULT_ESPORT_BANNER_CONFIG;
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_ESPORT_BANNER_CONFIG, ...parsed };
+    const normalized: EsportBannerConfig = {
+      ...DEFAULT_ESPORT_BANNER_CONFIG,
+      ...parsed,
+      partnerLogos: normalizePartnerLogos(parsed?.partnerLogos),
+    };
+    memBannerConfig = normalized;
+    return normalized;
   } catch {
     return DEFAULT_ESPORT_BANNER_CONFIG;
   }
 }
 
 export function saveEsportBannerConfig(config: EsportBannerConfig): boolean {
+  const normalized: EsportBannerConfig = {
+    ...DEFAULT_ESPORT_BANNER_CONFIG,
+    ...config,
+    partnerLogos: normalizePartnerLogos(config.partnerLogos),
+  };
+  memBannerConfig = normalized;
+  bannerConfigSubscribers.forEach((cb) => {
+    try { cb(normalized); } catch { /* ignore */ }
+  });
   try {
-    localStorage.setItem(BANNER_CONFIG_KEY, JSON.stringify(config));
+    localStorage.setItem(BANNER_CONFIG_KEY, JSON.stringify(normalized));
     return true;
   } catch {
     return false;
+  }
+}
+
+export function subscribeToEsportBannerConfig(
+  onUpdate: (config: EsportBannerConfig) => void
+): () => void {
+  bannerConfigSubscribers.add(onUpdate);
+  const cached = firestoreCache.get<EsportBannerConfig>(
+    "esport_banner_config",
+    BANNER_CONFIG_KEY,
+    DEFAULT_TTLS.SHOP_INFO
+  );
+  const initial = cached?.data
+    ? {
+        ...DEFAULT_ESPORT_BANNER_CONFIG,
+        ...cached.data,
+        partnerLogos: normalizePartnerLogos(cached.data.partnerLogos),
+      }
+    : loadEsportBannerConfig();
+  onUpdate(initial);
+
+  if (cached?.isFresh || firestoreCache.isQuotaCoolingDown()) {
+    return () => {
+      bannerConfigSubscribers.delete(onUpdate);
+    };
+  }
+
+  let isCancelled = false;
+  firestoreCache
+    .dedupe("fetch_esport_banner_config", async () => {
+      const snap = await getDoc(doc(db, "settings", "esport_banner_config"));
+      if (snap.exists()) {
+        const data = snap.data() as Partial<EsportBannerConfig>;
+        return {
+          ...DEFAULT_ESPORT_BANNER_CONFIG,
+          ...data,
+          partnerLogos: normalizePartnerLogos(data.partnerLogos),
+        };
+      }
+      return loadEsportBannerConfig();
+    })
+    .then((fresh) => {
+      if (isCancelled) return;
+      saveEsportBannerConfig(fresh);
+      firestoreCache.set("esport_banner_config", fresh, DEFAULT_TTLS.SHOP_INFO, BANNER_CONFIG_KEY);
+      bannerConfigSubscribers.forEach((cb) => {
+        try { cb(fresh); } catch { /* ignore */ }
+      });
+    })
+    .catch((err) => {
+      firestoreCache.isQuotaError(err, "read");
+    });
+
+  return () => {
+    isCancelled = true;
+    bannerConfigSubscribers.delete(onUpdate);
+  };
+}
+
+export async function saveEsportBannerConfigCloud(config: EsportBannerConfig): Promise<void> {
+  const normalized: EsportBannerConfig = {
+    ...DEFAULT_ESPORT_BANNER_CONFIG,
+    ...config,
+    partnerLogos: normalizePartnerLogos(config.partnerLogos),
+  };
+  saveEsportBannerConfig(normalized);
+  firestoreCache.set("esport_banner_config", normalized, DEFAULT_TTLS.SHOP_INFO, BANNER_CONFIG_KEY);
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
+  try {
+    const sanitized = JSON.parse(JSON.stringify(normalized));
+    await setDoc(doc(db, "settings", "esport_banner_config"), sanitized, { merge: true });
+  } catch (err) {
+    firestoreCache.isQuotaError(err, "write");
+    console.warn("Firestore saveEsportBannerConfigCloud notice (persisted locally):", err);
   }
 }
 
@@ -157,12 +282,49 @@ export const INITIAL_ESPORT_LOGS: EsportAuditLog[] = [];
 
 // ==================== STORAGE & PERSISTENCE HELPERS ====================
 
+// In-memory backing stores so QuotaExceededError on localStorage never returns stale arrays
+let memTournaments: Tournament[] | null = null;
+let memRegistrations: EsportRegistration[] | null = null;
+let memLicenses: EsportLicense[] | null = null;
+let memCompetitionRankings: CompetitionRanking[] | null = null;
+
+function stripLargeDataUris<T>(items: T[]): T[] {
+  return items.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const copy = { ...(item as Record<string, unknown>) };
+    for (const key of ["photoUrl", "image", "qrCodeData"]) {
+      const val = copy[key];
+      if (typeof val === "string" && val.startsWith("data:image/") && val.length > 2000) {
+        copy[key] = "";
+      }
+    }
+    return copy as T;
+  });
+}
+
+function safeWriteEsportArray<T>(key: string, items: T[]): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+    return true;
+  } catch {
+    try {
+      const compact = stripLargeDataUris(items);
+      localStorage.setItem(key, JSON.stringify(compact));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function loadEsportTournaments(): Tournament[] {
+  if (memTournaments !== null) return memTournaments;
   try {
     const raw = localStorage.getItem(TOURNAMENTS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
+        memTournaments = parsed;
         return parsed;
       }
     }
@@ -170,6 +332,7 @@ export function loadEsportTournaments(): Tournament[] {
     if (fallbackRaw) {
       const parsedFallback = JSON.parse(fallbackRaw);
       if (Array.isArray(parsedFallback) && parsedFallback.length > 0) {
+        memTournaments = parsedFallback;
         return parsedFallback;
       }
     }
@@ -180,71 +343,82 @@ export function loadEsportTournaments(): Tournament[] {
 }
 
 export function saveEsportTournaments(tournaments: Tournament[]): boolean {
-  try {
-    localStorage.setItem(TOURNAMENTS_KEY, JSON.stringify(tournaments));
-    return true;
-  } catch {
-    return false;
-  }
+  memTournaments = Array.isArray(tournaments) ? [...tournaments] : [];
+  return safeWriteEsportArray(TOURNAMENTS_KEY, memTournaments);
 }
 
 export function loadEsportRegistrations(): EsportRegistration[] {
+  if (memRegistrations !== null) return memRegistrations;
   try {
     const raw = localStorage.getItem(REGISTRATIONS_KEY);
     if (!raw) {
-      saveEsportRegistrations([]);
+      memRegistrations = [];
       return [];
     }
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed) ? parsed : [];
-    return list.map((r) => ({
-      ...r,
-      status: r?.status || "en attente",
-      gamerTag: r?.gamerTag || "Joueur",
-      fullName: r?.fullName || r?.gamerTag || "Joueur",
-      phone: r?.phone || "",
-    }));
+    const cleaned: EsportRegistration[] = list
+      .filter(
+        (r): r is EsportRegistration =>
+          Boolean(r && typeof r === "object" && !Array.isArray(r) && r.id && r.tournamentId)
+      )
+      .map((r) => ({
+        ...r,
+        status: r.status || "en attente",
+        gamerTag: r.gamerTag || "Joueur",
+        fullName: r.fullName || r.gamerTag || "Joueur",
+        phone: r.phone || "",
+      }));
+    memRegistrations = cleaned;
+    if (cleaned.length !== list.length) {
+      safeWriteEsportArray(REGISTRATIONS_KEY, cleaned);
+    }
+    return cleaned;
   } catch {
     return [];
   }
 }
 
 export function saveEsportRegistrations(regs: EsportRegistration[]): boolean {
-  try {
-    localStorage.setItem(REGISTRATIONS_KEY, JSON.stringify(regs));
-    return true;
-  } catch {
-    return false;
-  }
+  const cleaned = (Array.isArray(regs) ? regs : []).filter(
+    (r): r is EsportRegistration =>
+      Boolean(r && typeof r === "object" && !Array.isArray(r) && r.id && r.tournamentId)
+  );
+  memRegistrations = cleaned;
+  return safeWriteEsportArray(REGISTRATIONS_KEY, cleaned);
 }
 
 export function loadEsportLicenses(): EsportLicense[] {
+  if (memLicenses !== null) return memLicenses;
   try {
     const raw = localStorage.getItem(LICENSES_KEY);
     if (!raw) {
-      saveEsportLicenses([]);
+      memLicenses = [];
       return [];
     }
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed) ? parsed : [];
-    return list.map((l) => ({
-      ...l,
-      status: l?.status || "Active",
-      gamerTag: l?.gamerTag || "Joueur",
-      fullName: l?.fullName || l?.gamerTag || "Joueur",
-    }));
+    const cleaned: EsportLicense[] = list
+      .filter((l): l is EsportLicense => Boolean(l && typeof l === "object" && l.id))
+      .map((l) => ({
+        ...l,
+        status: l.status || "Active",
+        gamerTag: l.gamerTag || "Joueur",
+        fullName: l.fullName || l.gamerTag || "Joueur",
+      }));
+    memLicenses = cleaned;
+    return cleaned;
   } catch {
     return [];
   }
 }
 
 export function saveEsportLicenses(lics: EsportLicense[]): boolean {
-  try {
-    localStorage.setItem(LICENSES_KEY, JSON.stringify(lics));
-    return true;
-  } catch {
-    return false;
-  }
+  const cleaned = (Array.isArray(lics) ? lics : []).filter(
+    (l): l is EsportLicense => Boolean(l && typeof l === "object" && l.id)
+  );
+  memLicenses = cleaned;
+  return safeWriteEsportArray(LICENSES_KEY, cleaned);
 }
 
 export const DEFAULT_SCORING_RULE: ScoringRule = {
@@ -735,12 +909,13 @@ export function removePlayerFromRanking(
 }
 
 export function loadCompetitionRankings(): CompetitionRanking[] {
+  if (memCompetitionRankings !== null) return memCompetitionRankings;
   try {
     const raw = localStorage.getItem(COMPETITION_RANKINGS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed) ? parsed : [];
-    return list
+    const normalized = list
       .filter((r) => r && r.tournamentId)
       .map((r) => ({
         ...r,
@@ -752,18 +927,16 @@ export function loadCompetitionRankings(): CompetitionRanking[] {
         matchHistory: normalizeMatchHistory(r.matchHistory),
         entries: normalizeRankingEntries(r.entries || []),
       }));
+    memCompetitionRankings = normalized;
+    return normalized;
   } catch {
     return [];
   }
 }
 
 export function saveCompetitionRankings(rankings: CompetitionRanking[]): boolean {
-  try {
-    localStorage.setItem(COMPETITION_RANKINGS_KEY, JSON.stringify(rankings));
-    return true;
-  } catch {
-    return false;
-  }
+  memCompetitionRankings = Array.isArray(rankings) ? [...rankings] : [];
+  return safeWriteEsportArray(COMPETITION_RANKINGS_KEY, memCompetitionRankings);
 }
 
 export function loadEsportPlayers(): EsportPlayer[] {
@@ -819,6 +992,10 @@ export function saveEsportLogs(logs: EsportAuditLog[]): boolean {
 }
 
 export function clearAllEsportStorage(): void {
+  memTournaments = [];
+  memRegistrations = [];
+  memLicenses = [];
+  memCompetitionRankings = [];
   try {
     localStorage.setItem(TOURNAMENTS_KEY, JSON.stringify([]));
     localStorage.setItem(REGISTRATIONS_KEY, JSON.stringify([]));
@@ -846,7 +1023,9 @@ export function broadcastEsportEvent(type: string, payload: unknown): void {
         }, 300);
       }
       window.dispatchEvent(new CustomEvent("hg:esport-event", { detail: { type, payload } }));
-      window.dispatchEvent(new CustomEvent("hg:new-registration", { detail: payload }));
+      if (type === "new-registration") {
+        window.dispatchEvent(new CustomEvent("hg:new-registration", { detail: payload }));
+      }
     }
   } catch (err) {
     console.warn("Broadcast error:", err);
@@ -875,7 +1054,9 @@ export function subscribeToEsportRegistrations(
             const cloudItems: EsportRegistration[] = [];
             snapshot.forEach((d) => {
               const data = d.data() as EsportRegistration;
-              cloudItems.push({ ...data, id: d.id });
+              if (data && data.tournamentId) {
+                cloudItems.push({ ...data, id: d.id });
+              }
             });
 
             // Smart merge with local storage: local validated status is preserved if newer
@@ -905,7 +1086,7 @@ export function subscribeToEsportRegistrations(
           }
         },
         (err) => {
-          firestoreCache.isQuotaError(err);
+          firestoreCache.isQuotaError(err, "read");
           console.warn("Firestore registrations notice (using local cache):", err);
           const cached = loadEsportRegistrations();
           emit(cached);
@@ -918,6 +1099,7 @@ export function subscribeToEsportRegistrations(
 }
 
 export async function saveRegistrationCloud(reg: EsportRegistration): Promise<void> {
+  if (!reg || !reg.id || !reg.tournamentId) return;
   const current = loadEsportRegistrations();
   const updated = current.some((r) => r.id === reg.id)
     ? current.map((r) => (r.id === reg.id ? reg : r))
@@ -927,12 +1109,16 @@ export async function saveRegistrationCloud(reg: EsportRegistration): Promise<vo
   firestoreCache.set("registrations", updated, DEFAULT_TTLS.REGISTRATIONS, REGISTRATIONS_KEY);
   registrationsMultiplexer.updateLocally(updated);
 
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     const docRef = doc(db, COLL_REGISTRATIONS, reg.id);
     const sanitized = JSON.parse(JSON.stringify(reg));
     await setDoc(docRef, sanitized, { merge: true });
   } catch (err) {
-    firestoreCache.isQuotaError(err);
+    firestoreCache.isQuotaError(err, "write");
     console.warn("Firestore saveRegistrationCloud notice (persisted locally):", err);
   }
 }
@@ -945,11 +1131,15 @@ export async function deleteRegistrationCloud(id: string): Promise<void> {
   firestoreCache.set("registrations", updated, DEFAULT_TTLS.REGISTRATIONS, REGISTRATIONS_KEY);
   registrationsMultiplexer.updateLocally(updated);
 
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     const docRef = doc(db, COLL_REGISTRATIONS, id);
     await deleteDoc(docRef);
   } catch (err) {
-    firestoreCache.isQuotaError(err);
+    firestoreCache.isQuotaError(err, "write");
     console.warn("Firestore deleteRegistrationCloud notice:", err);
   }
 }
@@ -958,7 +1148,8 @@ export async function deleteRegistrationCloud(id: string): Promise<void> {
 
 export function subscribeToEsportLicenses(
   onUpdate: (lics: EsportLicense[]) => void,
-  onError?: (err: unknown) => void
+  onError?: (err: unknown) => void,
+  onReady?: () => void
 ): () => void {
   licensesSubscribers.add(onUpdate);
 
@@ -967,6 +1158,9 @@ export function subscribeToEsportLicenses(
   onUpdate(initial);
 
   if (cached?.isFresh || firestoreCache.isQuotaCoolingDown()) {
+    queueMicrotask(() => {
+      onReady?.();
+    });
     return () => {
       licensesSubscribers.delete(onUpdate);
     };
@@ -1001,11 +1195,15 @@ export function subscribeToEsportLicenses(
       licensesSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
       });
+      if (!isCancelled) onReady?.();
     })
     .catch((err) => {
-      firestoreCache.isQuotaError(err);
+      firestoreCache.isQuotaError(err, "read");
       console.warn("Licenses fetch notice (using cache):", err);
-      if (!isCancelled && onError) onError(err);
+      if (!isCancelled) {
+        onError?.(err);
+        onReady?.();
+      }
     });
 
   return () => {
@@ -1015,6 +1213,7 @@ export function subscribeToEsportLicenses(
 }
 
 export async function saveLicenseCloud(lic: EsportLicense): Promise<void> {
+  if (!lic || !lic.id) return;
   const current = loadEsportLicenses();
   const updated = current.some((l) => l.id === lic.id)
     ? current.map((l) => (l.id === lic.id ? lic : l))
@@ -1026,12 +1225,16 @@ export async function saveLicenseCloud(lic: EsportLicense): Promise<void> {
     try { cb(updated); } catch { /* ignore */ }
   });
 
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     const docRef = doc(db, COLL_LICENSES, lic.id);
     const sanitized = JSON.parse(JSON.stringify(lic));
     await setDoc(docRef, sanitized, { merge: true });
   } catch (err) {
-    firestoreCache.isQuotaError(err);
+    firestoreCache.isQuotaError(err, "write");
     console.warn("Firestore saveLicenseCloud notice (persisted locally):", err);
   }
 }
@@ -1046,11 +1249,15 @@ export async function deleteLicenseCloud(id: string): Promise<void> {
     try { cb(updated); } catch { /* ignore */ }
   });
 
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     const docRef = doc(db, COLL_LICENSES, id);
     await deleteDoc(docRef);
   } catch (err) {
-    firestoreCache.isQuotaError(err);
+    firestoreCache.isQuotaError(err, "write");
     console.warn("Firestore deleteLicenseCloud notice:", err);
   }
 }
@@ -1119,7 +1326,7 @@ export function subscribeToCompetitionRankings(
           }
         },
         (err) => {
-          firestoreCache.isQuotaError(err);
+          firestoreCache.isQuotaError(err, "read");
           console.warn("Rankings listener notice (using local cache):", err);
           emit(loadCompetitionRankings());
           if (onError) onError(err);
@@ -1152,13 +1359,17 @@ export async function saveCompetitionRankingCloud(ranking: CompetitionRanking): 
   rankingsMultiplexer.updateLocally(updated);
   broadcastEsportEvent("update-rankings", normalized);
 
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     const docId = normalized.tournamentId.replace(/[^a-zA-Z0-9_-]/g, "_");
     const docRef = doc(db, COLL_RANKINGS, docId);
     const sanitized = JSON.parse(JSON.stringify(normalized));
     await setDoc(docRef, sanitized);
   } catch (err) {
-    firestoreCache.isQuotaError(err);
+    firestoreCache.isQuotaError(err, "write");
     console.warn("Firestore saveCompetitionRankingCloud notice (persisted locally):", err);
   }
 }
@@ -1172,12 +1383,16 @@ export async function deleteCompetitionRankingCloud(tournamentId: string): Promi
   rankingsMultiplexer.updateLocally(updated);
   broadcastEsportEvent("update-rankings", { deletedTournamentId: tournamentId });
 
+  if (firestoreCache.isWriteQuotaCoolingDown()) {
+    return;
+  }
+
   try {
     const docId = tournamentId.replace(/[^a-zA-Z0-9_-]/g, "_");
     const docRef = doc(db, COLL_RANKINGS, docId);
     await deleteDoc(docRef);
   } catch (err) {
-    firestoreCache.isQuotaError(err);
+    firestoreCache.isQuotaError(err, "write");
     console.warn("Firestore deleteCompetitionRankingCloud notice:", err);
   }
 }

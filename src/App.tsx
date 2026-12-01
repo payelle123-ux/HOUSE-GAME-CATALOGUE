@@ -138,10 +138,19 @@ import { ServiceTab } from "./components/ServiceTab";
 import { RepairTab } from "./components/RepairTab";
 import { EventsTab } from "./components/EventsTab";
 import { EsportTab } from "./components/EsportTab";
+import { BlogTab } from "./components/BlogTab";
 import { CustomTabContent } from "./components/CustomTabContent";
 import { HouseGameAiWidget } from "./components/HouseGameAiWidget";
 import { AiCenterTab } from "./components/AiCenterTab";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import {
+  applyPageSeo,
+  findArticleBySlug,
+  getCanonicalPath,
+  initGoogleAnalytics,
+  parseRouteFromLocation,
+  trackPageView,
+} from "./services/seoService";
 
 // Extended Admin Modals
 import {
@@ -164,55 +173,75 @@ const ORDERED_CATEGORIES = [
   "Customisation",
 ];
 
-function parseInitialRoute(): { tab: NavTabId; tournamentId: string | null } {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const tabParam = params.get("tab") as NavTabId | null;
-    const tournamentParam = params.get("tournament");
-    const hash = window.location.hash || "";
-
-    if (tournamentParam || hash.includes("tournament")) {
-      const parsedId =
-        tournamentParam ||
-        hash.match(/tournament[=-]([a-zA-Z0-9_-]+)/)?.[1] ||
-        null;
-      return { tab: "esport", tournamentId: parsedId };
-    }
-
-    if (tabParam) {
-      return { tab: tabParam, tournamentId: null };
-    }
-
-    if (hash) {
-      const lower = hash.toLowerCase();
-      if (lower.includes("esport")) return { tab: "esport", tournamentId: null };
-      if (lower.includes("about") || lower.includes("qui-sommes-nous")) return { tab: "about", tournamentId: null };
-      if (lower.includes("boutique") || lower.includes("shop")) return { tab: "shop", tournamentId: null };
-      if (lower.includes("hgevent") || lower.includes("events")) return { tab: "events", tournamentId: null };
-      if (lower.includes("campus")) return { tab: "campus", tournamentId: null };
-      if (lower.includes("activities")) return { tab: "activities", tournamentId: null };
-      if (lower.includes("repair")) return { tab: "repair", tournamentId: null };
-      if (lower.includes("service")) return { tab: "service", tournamentId: null };
-    }
-  } catch (err) {
-    console.warn("Could not parse initial route:", err);
-  }
-  return { tab: "home", tournamentId: null };
-}
-
 export default function App() {
-  // Navigation State with URL & Tournament deep-link parsing
-  const initialRoute = useMemo(() => parseInitialRoute(), []);
+  // Navigation State with Clean URL & Deep-Link Parsing
+  const initialRoute = useMemo(() => parseRouteFromLocation(), []);
   const [activeTab, setActiveTab] = useState<NavTabId>(initialRoute.tab);
   const [targetTournamentId, setTargetTournamentId] = useState<string | null>(initialRoute.tournamentId);
+  const [selectedArticleSlug, setSelectedArticleSlug] = useState<string | null>(initialRoute.articleSlug);
+  const [pendingProductId, setPendingProductId] = useState<string | null>(initialRoute.productId);
+
+  const pushCleanHistory = useCallback(
+    (
+      tab: NavTabId,
+      options?: {
+        articleSlug?: string | null;
+        product?: Product | null;
+        tournamentId?: string | null;
+      }
+    ) => {
+      try {
+        const nextPath = getCanonicalPath(tab, options);
+        const currentPath = `${window.location.pathname}${window.location.search}`;
+        if (currentPath !== nextPath && window.location.protocol.startsWith("http")) {
+          window.history.pushState({ tab, ...options }, "", nextPath);
+        }
+      } catch {
+        // Ignore history restrictions in sandboxed frames
+      }
+    },
+    []
+  );
+
+  const navigateToTab = useCallback(
+    (
+      tab: NavTabId,
+      options?: {
+        articleSlug?: string | null;
+        product?: Product | null;
+        tournamentId?: string | null;
+      }
+    ) => {
+      const normalized = tab === "repair" ? "service" : tab;
+      setActiveTab(normalized);
+      if (normalized !== "blog") {
+        setSelectedArticleSlug(null);
+      } else if (options && "articleSlug" in options) {
+        setSelectedArticleSlug(options.articleSlug ?? null);
+      }
+      if (options?.product) {
+        setSelectedProduct(options.product);
+      } else if (normalized !== "shop") {
+        setSelectedProduct(null);
+      }
+      pushCleanHistory(normalized, options);
+    },
+    [pushCleanHistory]
+  );
 
   // Sync state if user clicks browser back/forward or navigates via hash
   useEffect(() => {
     const handleUrlChange = () => {
-      const route = parseInitialRoute();
+      const route = parseRouteFromLocation();
       setActiveTab(route.tab);
+      setSelectedArticleSlug(route.articleSlug);
       if (route.tournamentId) {
         setTargetTournamentId(route.tournamentId);
+      }
+      if (route.productId) {
+        setPendingProductId(route.productId);
+      } else {
+        setSelectedProduct(null);
       }
     };
 
@@ -224,10 +253,15 @@ export default function App() {
     };
   }, []);
 
-  // Smooth scroll to top when switching navigation tabs
+  // Initialize optional Google Analytics 4 once
+  useEffect(() => {
+    initGoogleAnalytics();
+  }, []);
+
+  // Smooth scroll to top when switching navigation tabs or opening an article
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [activeTab]);
+  }, [activeTab, selectedArticleSlug]);
 
   // Core Data States
   const [products, setProducts] = useState<Product[]>(() => loadProducts());
@@ -310,7 +344,7 @@ export default function App() {
   }, []);
 
   // Shop Filters & Search
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>(() => initialRoute.searchQuery || "");
   const [selectedCategory, setSelectedCategory] = useState<string>("Tous");
   const [onlyInStock, setOnlyInStock] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortOption>("name-asc");
@@ -352,7 +386,6 @@ export default function App() {
     const unsubProducts = subscribeToProducts(
       (live) => {
         setProducts(live);
-        saveProducts(live);
         setIsCloudConnected(true);
       },
       () => setIsCloudConnected(false)
@@ -361,7 +394,6 @@ export default function App() {
     const unsubInfo = subscribeToShopInfo(
       (live) => {
         setShopInfo(live);
-        saveShopInfo(live);
       },
       () => setIsCloudConnected(false)
     );
@@ -369,7 +401,6 @@ export default function App() {
     const unsubRepairs = subscribeToRepairServices(
       (live) => {
         setRepairServices(live);
-        saveRepairServices(live);
       },
       (err) => console.warn("Repairs sync err:", err)
     );
@@ -377,7 +408,6 @@ export default function App() {
     const unsubEvents = subscribeToEvents(
       (live) => {
         setEvents(live);
-        saveEvents(live);
       },
       (err) => console.warn("Events sync err:", err)
     );
@@ -385,7 +415,6 @@ export default function App() {
     const unsubTournaments = subscribeToTournaments(
       (live) => {
         setTournaments(live);
-        saveTournaments(live);
       },
       (err) => console.warn("Tournaments sync err:", err)
     );
@@ -393,7 +422,6 @@ export default function App() {
     const unsubCustomTabs = subscribeToCustomTabs(
       (live) => {
         setCustomTabs(live);
-        saveCustomTabs(live);
       },
       (err) => console.warn("Custom tabs sync err:", err)
     );
@@ -401,7 +429,6 @@ export default function App() {
     const unsubHome = subscribeToHomeContent(
       (live) => {
         setHomeContent(live);
-        saveHomeContent(live);
       },
       (err) => console.warn("Home content sync err:", err)
     );
@@ -410,7 +437,6 @@ export default function App() {
       (live) => {
         if (live && live.length > 0) {
           setActivities(live);
-          saveActivities(live);
         }
       },
       (err) => console.warn("Activities sync err:", err)
@@ -420,7 +446,6 @@ export default function App() {
       (live) => {
         if (live && live.title) {
           setActivitiesBanner(live);
-          saveActivitiesBanner(live);
         }
       },
       (err) => console.warn("Activities banner sync err:", err)
@@ -430,7 +455,6 @@ export default function App() {
       (live) => {
         if (Array.isArray(live)) {
           setHgEvents(live);
-          saveHgEvents(live);
         }
       },
       (err) => console.warn("HG events sync err:", err)
@@ -439,7 +463,6 @@ export default function App() {
     const unsubVenuePhotos = subscribeToVenuePhotos(
       (live) => {
         setVenuePhotos(live);
-        saveVenuePhotos(live);
       },
       (err) => console.warn("Venue photos sync err:", err)
     );
@@ -447,7 +470,6 @@ export default function App() {
     const unsubTeamMembers = subscribeToTeamMembers(
       (live) => {
         setTeamMembers(live);
-        saveTeamMembers(live);
       },
       (err) => console.warn("Team members sync err:", err)
     );
@@ -480,12 +502,22 @@ export default function App() {
           isInitialMountRef.current = false;
         }
 
-        liveRegs.forEach((r) => knownRegIdsRef.current.add(r.id));
-        setEsportRegistrations(liveRegs);
-        saveEsportRegistrations(liveRegs);
+        const cleanRegs = (liveRegs || []).filter(
+          (r): r is EsportRegistration =>
+            Boolean(r && typeof r === "object" && !Array.isArray(r) && r.id && r.tournamentId && r.gamerTag)
+        );
+        cleanRegs.forEach((r) => knownRegIdsRef.current.add(r.id));
+        setEsportRegistrations(cleanRegs);
+        saveEsportRegistrations(cleanRegs);
       },
       (err) => console.warn("Esport registrations sync err:", err)
     );
+
+    const isValidRegistrationPayload = (val: unknown): val is EsportRegistration => {
+      if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+      const r = val as Partial<EsportRegistration>;
+      return Boolean(r.id && r.tournamentId && r.gamerTag);
+    };
 
     // Instant zero-delay same-browser cross-tab broadcast
     let bc: BroadcastChannel | null = null;
@@ -493,8 +525,8 @@ export default function App() {
       if (typeof window !== "undefined" && "BroadcastChannel" in window) {
         bc = new BroadcastChannel("hg_esport_channel_v3");
         bc.onmessage = (event) => {
-          if (event.data?.type === "new-registration" && event.data?.payload) {
-            const incoming = event.data.payload as EsportRegistration;
+          if (event.data?.type === "new-registration" && isValidRegistrationPayload(event.data?.payload)) {
+            const incoming = event.data.payload;
             if (isAdminRef.current) {
               sfx.playRegistrationAlert();
               setNewRegAlert(incoming);
@@ -507,7 +539,7 @@ export default function App() {
             });
           }
           if (event.data?.type === "update-registrations" && Array.isArray(event.data?.payload)) {
-            const updated = event.data.payload as EsportRegistration[];
+            const updated = (event.data.payload as EsportRegistration[]).filter(isValidRegistrationPayload);
             setEsportRegistrations(updated);
             saveEsportRegistrations(updated);
           }
@@ -519,7 +551,7 @@ export default function App() {
 
     const handleCustomReg = (e: Event) => {
       const customEvent = e as CustomEvent<EsportRegistration>;
-      if (customEvent.detail) {
+      if (isValidRegistrationPayload(customEvent.detail)) {
         const incoming = customEvent.detail;
         if (isAdminRef.current) {
           sfx.playRegistrationAlert();
@@ -538,8 +570,8 @@ export default function App() {
       const customEvent = e as CustomEvent<{ type: string; payload: unknown }>;
       if (customEvent.detail) {
         const { type, payload } = customEvent.detail;
-        if (type === "new-registration" && payload) {
-          const incoming = payload as EsportRegistration;
+        if (type === "new-registration" && isValidRegistrationPayload(payload)) {
+          const incoming = payload;
           if (isAdminRef.current) {
             sfx.playRegistrationAlert();
             setNewRegAlert(incoming);
@@ -552,8 +584,9 @@ export default function App() {
           });
         }
         if (type === "update-registrations" && Array.isArray(payload)) {
-          setEsportRegistrations(payload as EsportRegistration[]);
-          saveEsportRegistrations(payload as EsportRegistration[]);
+          const updated = (payload as EsportRegistration[]).filter(isValidRegistrationPayload);
+          setEsportRegistrations(updated);
+          saveEsportRegistrations(updated);
         }
       }
     };
@@ -1239,6 +1272,59 @@ export default function App() {
   // Determine active custom tab if any
   const currentActiveCustomTab = customTabs.find((t) => t.id === activeTab);
 
+  // Resolve deep-linked product modal if URL specified /produit/... or ?produit=...
+  useEffect(() => {
+    if (!pendingProductId || products.length === 0) return;
+    const matched = products.find((p) => p.id === pendingProductId);
+    if (matched) {
+      setSelectedProduct(matched);
+      setPendingProductId(null);
+    }
+  }, [pendingProductId, products]);
+
+  // Apply Dynamic Page Title, Meta Description, Canonical, OpenGraph, Schema.org JSON-LD & GA4
+  useEffect(() => {
+    const activeArticle = activeTab === "blog" ? findArticleBySlug(selectedArticleSlug) : null;
+    applyPageSeo({
+      activeTab,
+      shopInfo,
+      homeContent,
+      products: filteredProducts.length > 0 ? filteredProducts : products,
+      repairServices,
+      activities,
+      events,
+      hgEvents,
+      tournaments,
+      selectedCategory,
+      selectedProduct,
+      selectedArticle: activeArticle,
+      customTabTitle: currentActiveCustomTab?.title,
+      customTabDescription: currentActiveCustomTab?.description,
+    });
+    const path = getCanonicalPath(activeTab, {
+      articleSlug: selectedArticleSlug,
+      product: activeTab === "shop" ? selectedProduct : null,
+      tournamentId: activeTab === "esport" ? targetTournamentId : null,
+    });
+    trackPageView(path, document.title);
+  }, [
+    activeTab,
+    selectedCategory,
+    selectedProduct,
+    selectedArticleSlug,
+    targetTournamentId,
+    shopInfo,
+    homeContent,
+    products,
+    filteredProducts,
+    repairServices,
+    activities,
+    events,
+    hgEvents,
+    tournaments,
+    currentActiveCustomTab,
+  ]);
+
   return (
     <div className="min-h-screen bg-[#07090E] text-[#D6DCE6] flex flex-col font-['Chakra_Petch']">
       {/* Gaming Initial Boot Loader Sequence */}
@@ -1261,7 +1347,7 @@ export default function App() {
       {/* Bannière Défilante Publicités & Infos Flash (Au-dessus de la ligne Accueil) */}
       <TickerBanner
         items={tickerItems}
-        onNavigateTab={(tabId) => setActiveTab(tabId as NavTabId)}
+        onNavigateTab={(tabId) => navigateToTab(tabId as NavTabId)}
         isAdmin={isAdmin}
         onUpdateItems={(newItems) => {
           setTickerItems(newItems);
@@ -1272,7 +1358,7 @@ export default function App() {
       {/* Official Navigation Tabs Bar */}
       <Navigation
         activeTab={activeTab}
-        onSelectTab={(tabId) => setActiveTab(tabId)}
+        onSelectTab={(tabId) => navigateToTab(tabId)}
         customTabs={customTabs}
         isAdmin={isAdmin}
         pendingEsportCount={isAdmin ? esportRegistrations.filter((r) => r.status === "en attente").length : 0}
@@ -1293,7 +1379,7 @@ export default function App() {
             shopInfo={shopInfo}
             isAdmin={isAdmin}
             onOpenEditHome={() => setIsEditHomeOpen(true)}
-            onNavigateTab={(tabId) => setActiveTab(tabId)}
+            onNavigateTab={(tabId) => navigateToTab(tabId)}
             onSaveHomeContent={handleSaveHomeContent}
             onUpdateBannerImage={async (newUrl) => {
               const updated = { ...homeContent, bannerImage: newUrl };
@@ -1317,7 +1403,7 @@ export default function App() {
             isAdmin={isAdmin}
             venuePhotos={venuePhotos}
             teamMembers={teamMembers}
-            onNavigateTab={(tabId) => setActiveTab(tabId)}
+            onNavigateTab={(tabId) => navigateToTab(tabId)}
             onSaveVenuePhoto={handleSaveVenuePhoto}
             onDeleteVenuePhoto={handleDeleteVenuePhoto}
             onSaveTeamMember={handleSaveTeamMember}
@@ -1473,7 +1559,10 @@ export default function App() {
                       product={product}
                       shopInfo={shopInfo}
                       isAdmin={isAdmin}
-                      onSelect={(p) => setSelectedProduct(p)}
+                      onSelect={(p) => {
+                        setSelectedProduct(p);
+                        pushCleanHistory("shop", { product: p });
+                      }}
                       onAddToCart={(p) => handleAddToCart(p, 1)}
                       onEdit={(p) => {
                         setEditingProduct(p);
@@ -1499,7 +1588,7 @@ export default function App() {
             activitiesBanner={activitiesBanner}
             onUpdateActivitiesBanner={handleUpdateActivitiesBanner}
             onOpenLogin={() => setIsLoginOpen(true)}
-            onNavigateTab={(tabId) => setActiveTab(tabId)}
+            onNavigateTab={(tabId) => navigateToTab(tabId)}
           />
         )}
 
@@ -1568,6 +1657,16 @@ export default function App() {
           </ErrorBoundary>
         )}
 
+        {/* TAB 6.5: ACTUALITÉS & GUIDES GAMING (SEO Blog & FAQ) */}
+        {activeTab === "blog" && (
+          <BlogTab
+            shopInfo={shopInfo}
+            selectedSlug={selectedArticleSlug}
+            onSelectArticle={(slug) => navigateToTab("blog", { articleSlug: slug })}
+            onNavigateTab={(tabId) => navigateToTab(tabId)}
+          />
+        )}
+
         {/* TAB 7: HOUSE GAME AI CENTER (Admin Hub) */}
         {activeTab === "ai-center" && (
           <ErrorBoundary fallbackTitle="Module AI Center temporairement indisponible">
@@ -1624,6 +1723,7 @@ export default function App() {
         socialLinks={homeContent.socialLinks}
         onOpenLogin={() => setIsLoginOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onNavigateTab={(tabId) => navigateToTab(tabId)}
       />
 
       {/* ================= MODALS SECTION ================= */}
@@ -1633,7 +1733,10 @@ export default function App() {
         product={selectedProduct}
         shopInfo={shopInfo}
         isAdmin={isAdmin}
-        onClose={() => setSelectedProduct(null)}
+        onClose={() => {
+          setSelectedProduct(null);
+          pushCleanHistory("shop");
+        }}
         onAddToCart={handleAddToCart}
         onEdit={(p) => {
           setEditingProduct(p);
@@ -1950,7 +2053,7 @@ export default function App() {
       <HouseGameAiWidget
         currentTab={activeTab}
         onNavigateTab={(tabId) => {
-          setActiveTab(tabId);
+          navigateToTab(tabId);
           window.scrollTo({ top: 0, behavior: "smooth" });
         }}
         shopInfo={shopInfo}

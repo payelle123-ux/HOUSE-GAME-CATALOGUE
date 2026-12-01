@@ -1057,6 +1057,270 @@ app.post("/api/whatsapp/send", async (req: Request, res: Response) => {
   }
 });
 
+// ==================== SEO ROUTES (/robots.txt, /sitemap.xml, SSR META) ====================
+const CANONICAL_ORIGIN = "https://housegame237.com";
+
+const STATIC_SEO_ARTICLE_SLUGS = [
+  {
+    slug: "ou-jouer-jeux-video-yaounde",
+    title: "Où jouer aux jeux vidéo à Yaoundé ? Gaming Center HOUSE GAME",
+    description:
+      "Vous cherchez une salle de jeux vidéo à Yaoundé ? Découvrez HOUSE GAME derrière Total Jouvence : PS5, VR, PC, rétro gaming et tournois eSport au Cameroun.",
+  },
+  {
+    slug: "ou-acheter-ps4-ps5-cameroun",
+    title: "Vente PS4 & PS5 au Cameroun : Guide d'achat sûr | HOUSE GAME Yaoundé",
+    description:
+      "Où acheter une PS4 ou PS5 au Cameroun sans mauvaise surprise ? Conseils pour vérifier l'état de la console, la garantie et commander chez HOUSE GAME Yaoundé.",
+  },
+  {
+    slug: "meilleurs-accessoires-gaming-cameroun",
+    title: "Accessoires Gaming Cameroun : Manettes, Casques & Setups | HOUSE GAME",
+    description:
+      "Découvrez les indispensables accessoires gaming au Cameroun : manettes PS5/PS4 officielles, casques, câbles HDMI haute vitesse et créations custom chez HOUSE GAME.",
+  },
+  {
+    slug: "comment-choisir-console-playstation-ps3-ps4-ps5",
+    title: "Choisir sa PlayStation (PS3, PS4 ou PS5) au Cameroun | HOUSE GAME",
+    description:
+      "PS3, PS4 Slim/Pro ou PS5 : comparatif clair pour choisir la meilleure console PlayStation selon votre budget et vos jeux au Cameroun avec HOUSE GAME.",
+  },
+  {
+    slug: "evenements-esport-cameroun",
+    title: "Tournois & Événements eSport Cameroun | Arène HOUSE GAME Yaoundé",
+    description:
+      "Participez aux tournois eSport au Cameroun : EA Sports FC, Tekken 8, cash prizes, licence joueur officielle et classements en direct chez HOUSE GAME Yaoundé.",
+  },
+  {
+    slug: "rejoindre-communaute-gaming-yaounde",
+    title: "Communauté Gaming & eSport à Yaoundé | Rejoindre HOUSE GAME",
+    description:
+      "Progresser en e-sport, participer aux événements geek, apprendre avec HG Campus et partager votre passion : découvrez la communauté HOUSE GAME à Yaoundé.",
+  },
+];
+
+function seoSlugify(input: string): string {
+  return String(input || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 70);
+}
+
+function escapeXml(str: string): string {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function escapeHtmlAttr(str: string): string {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function resolveRouteSeoMeta(reqPath: string) {
+  const cleanPath = (reqPath || "/").split("?")[0].replace(/\/+$/, "") || "/";
+
+  if (cleanPath.startsWith("/actualites/")) {
+    const slug = decodeURIComponent(cleanPath.slice("/actualites/".length));
+    const found = STATIC_SEO_ARTICLE_SLUGS.find((a) => a.slug === slug);
+    if (found) {
+      return {
+        title: found.title,
+        description: found.description,
+        canonical: `${CANONICAL_ORIGIN}/actualites/${encodeURIComponent(found.slug)}`,
+      };
+    }
+  }
+
+  const routeMap: Record<string, { title: string; description: string }> = {
+    "/": {
+      title: "HOUSE GAME Cameroun – Gaming Center, Boutique PS5/PS4 & eSport Yaoundé",
+      description:
+        "HOUSE GAME Yaoundé (Derrière Total Jouvence) : salle de jeux vidéo PS5/VR, boutique consoles PS4/PS5/Xbox/Nintendo, manettes, réparation atelier et tournois eSport au Cameroun.",
+    },
+    "/qui-sommes-nous": {
+      title: "Qui sommes-nous ? Gaming Center & Équipe | HOUSE GAME Yaoundé Cameroun",
+      description:
+        "Découvrez HOUSE GAME SARL à Yaoundé (Derrière Total Jouvence) : photos de notre salle gaming, notre équipe et notre vision du jeu vidéo et de l'eSport au Cameroun.",
+    },
+    "/boutique": {
+      title: "Boutique Jeux Vidéo Cameroun : PS5, PS4, PS3, Xbox & Accessoires | HOUSE GAME",
+      description:
+        "Achetez vos consoles PS5, PS4, PS3, Xbox, Nintendo, manettes officielles, jeux vidéo et accessoires gaming certifiés à Yaoundé chez HOUSE GAME Cameroun.",
+    },
+    "/activites": {
+      title: "Salle de Jeux Vidéo à Yaoundé & Gaming Center | Activités HOUSE GAME",
+      description:
+        "Jouez sur PS5, PS4, PC gaming, réalité virtuelle (VR), rétro gaming et Just Dance dans notre Gaming Center derrière Total Jouvence à Yaoundé, Cameroun.",
+    },
+    "/evenements": {
+      title: "HG Event : Événements Gaming & Culture Geek à Yaoundé | HOUSE GAME",
+      description:
+        "Apéro Gaming, House Game Day, HG Challenge, Afro-Respawn et Fashion Week Otaku : vivez les grands événements gaming au Cameroun avec HOUSE GAME.",
+    },
+    "/campus": {
+      title: "HG Campus : Formation Gaming, Streaming & Métiers Numériques | HOUSE GAME",
+      description:
+        "Formez-vous aux métiers du jeu vidéo, du streaming, de la gestion eSport et du numérique au Cameroun avec l'académie HG Campus à Yaoundé.",
+    },
+    "/reparation-console": {
+      title: "Réparation Console de Jeux Yaoundé (PS5, PS4, Xbox, Manettes) | HG Service",
+      description:
+        "Atelier de réparation consoles à Yaoundé (HOUSE GAME) : port HDMI PS5/PS4, sticks anti-drift Hall Effect, nettoyage thermique et garantie 90 jours.",
+    },
+    "/esport": {
+      title: "Tournois eSport Cameroun, Licences & Classements | HOUSE GAME eSport",
+      description:
+        "Participez aux tournois eSport officiels au Cameroun (EA Sports FC, Tekken 8, Naruto) chez HOUSE GAME Yaoundé : inscriptions en ligne, cash prizes et classements.",
+    },
+    "/actualites": {
+      title: "Actualités & Guides Gaming Cameroun (PS5, PS4, eSport, Yaoundé) | HOUSE GAME",
+      description:
+        "Conseils d'experts HOUSE GAME : où jouer aux jeux vidéo à Yaoundé, comment acheter une PS4/PS5 au Cameroun, meilleurs accessoires et agenda eSport.",
+    },
+  };
+
+  const matched = routeMap[cleanPath.toLowerCase()];
+  if (matched) {
+    return {
+      title: matched.title,
+      description: matched.description,
+      canonical: `${CANONICAL_ORIGIN}${cleanPath === "/" ? "/" : cleanPath}`,
+    };
+  }
+
+  return null;
+}
+
+function injectSeoMetaIntoHtml(html: string, reqPath: string): string {
+  const meta = resolveRouteSeoMeta(reqPath);
+  if (!meta) return html;
+  const safeTitle = escapeHtmlAttr(meta.title);
+  const safeDesc = escapeHtmlAttr(meta.description);
+  const safeCanon = escapeHtmlAttr(meta.canonical);
+
+  return html
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace(
+      /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="description" content="${safeDesc}" />`
+    )
+    .replace(
+      /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+      `<link rel="canonical" href="${safeCanon}" />`
+    )
+    .replace(
+      /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:url" content="${safeCanon}" />`
+    )
+    .replace(
+      /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:title" content="${safeTitle}" />`
+    )
+    .replace(
+      /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:description" content="${safeDesc}" />`
+    )
+    .replace(
+      /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:title" content="${safeTitle}" />`
+    )
+    .replace(
+      /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:description" content="${safeDesc}" />`
+    );
+}
+
+app.get("/robots.txt", (_req: Request, res: Response) => {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.send(
+    [
+      "User-agent: *",
+      "Allow: /",
+      "Disallow: /api/",
+      "Disallow: /ai-center",
+      "",
+      `Sitemap: ${CANONICAL_ORIGIN}/sitemap.xml`,
+    ].join("\n")
+  );
+});
+
+app.get("/sitemap.xml", async (_req: Request, res: Response) => {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const snapshot = await buildLiveKnowledgeContext(false);
+
+    const staticEntries: Array<{ loc: string; changefreq: string; priority: string; lastmod?: string }> = [
+      { loc: `${CANONICAL_ORIGIN}/`, changefreq: "daily", priority: "1.0", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/qui-sommes-nous`, changefreq: "monthly", priority: "0.8", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/boutique`, changefreq: "daily", priority: "0.95", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/activites`, changefreq: "weekly", priority: "0.9", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/evenements`, changefreq: "weekly", priority: "0.85", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/campus`, changefreq: "monthly", priority: "0.75", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/reparation-console`, changefreq: "weekly", priority: "0.9", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/esport`, changefreq: "daily", priority: "0.9", lastmod: today },
+      { loc: `${CANONICAL_ORIGIN}/actualites`, changefreq: "weekly", priority: "0.85", lastmod: today },
+    ];
+
+    for (const art of STATIC_SEO_ARTICLE_SLUGS) {
+      staticEntries.push({
+        loc: `${CANONICAL_ORIGIN}/actualites/${encodeURIComponent(art.slug)}`,
+        changefreq: "monthly",
+        priority: "0.8",
+        lastmod: today,
+      });
+    }
+
+    for (const p of snapshot.products.slice(0, 120)) {
+      if (!p?.id || !p?.name) continue;
+      const pSlug = seoSlugify(p.name) || "produit";
+      const lastMod = p.updatedAt ? new Date(Number(p.updatedAt)).toISOString().slice(0, 10) : today;
+      staticEntries.push({
+        loc: `${CANONICAL_ORIGIN}/produit/${pSlug}--${encodeURIComponent(p.id)}`,
+        changefreq: "weekly",
+        priority: "0.75",
+        lastmod: lastMod,
+      });
+    }
+
+    for (const t of snapshot.tournaments.slice(0, 40)) {
+      if (!t?.id) continue;
+      staticEntries.push({
+        loc: `${CANONICAL_ORIGIN}/esport?tournament=${encodeURIComponent(t.id)}`,
+        changefreq: "weekly",
+        priority: "0.7",
+        lastmod: today,
+      });
+    }
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...staticEntries.map(
+        (u) =>
+          `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${escapeXml(u.lastmod || today)}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
+      ),
+      "</urlset>",
+    ].join("\n");
+
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=1800");
+    res.send(xml);
+  } catch (err) {
+    console.warn("[SEO] Sitemap generation fallback:", err);
+    res.status(500).send("Sitemap generation error");
+  }
+});
+
 // ==================== VITE DEV / PROD STATIC SERVER ====================
 async function startServer() {
   const isProd = process.env.NODE_ENV === "production";
@@ -1083,11 +1347,19 @@ async function startServer() {
         },
       })
     );
-    app.get("*", (_req: Request, res: Response) => {
+    app.get("*", (req: Request, res: Response) => {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
-      res.sendFile(path.resolve(distDir, "index.html"));
+      const indexPath = path.resolve(distDir, "index.html");
+      try {
+        const rawHtml = fs.readFileSync(indexPath, "utf8");
+        const seoHtml = injectSeoMetaIntoHtml(rawHtml, req.path || "/");
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(seoHtml);
+      } catch {
+        res.sendFile(indexPath);
+      }
     });
   }
 

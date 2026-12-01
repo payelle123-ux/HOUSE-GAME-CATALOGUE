@@ -357,6 +357,7 @@ export type NavTabId =
   | "campus"
   | "service"
   | "esport"
+  | "blog"
   | "ai-center"
   | string;
 

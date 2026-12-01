@@ -352,9 +352,10 @@ export const HouseGameAiWidget: React.FC<HouseGameAiWidgetProps> = ({
 
   // Update welcome message if chat hasn't started yet and config welcomeMessage changes
   useEffect(() => {
+    const nextText = getEffectiveWelcomeText();
     setMessages((prev) => {
-      if (prev.length === 1 && prev[0].id.startsWith("welcome")) {
-        return [{ ...prev[0], text: getEffectiveWelcomeText() }];
+      if (prev.length === 1 && prev[0].id.startsWith("welcome") && prev[0].text !== nextText) {
+        return [{ ...prev[0], text: nextText }];
       }
       return prev;
     });

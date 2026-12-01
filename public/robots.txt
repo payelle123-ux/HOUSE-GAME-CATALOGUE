@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /api/
+Disallow: /ai-center
 
 Sitemap: https://housegame237.com/sitemap.xml

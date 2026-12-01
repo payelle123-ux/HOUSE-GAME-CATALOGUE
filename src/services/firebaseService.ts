@@ -95,7 +95,9 @@ export interface FirestoreErrorInfo {
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errMsg = error instanceof Error ? error.message : String(error);
-  const isQuota = firestoreCache.isQuotaError(error);
+  const kind =
+    operationType === OperationType.LIST || operationType === OperationType.GET ? "read" : "write";
+  const isQuota = firestoreCache.isQuotaError(error, kind);
 
   const errInfo: FirestoreErrorInfo = {
     error: errMsg,
@@ -116,7 +118,6 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   };
 
   if (isQuota) {
-    console.warn("Firestore Quota Limit notice (resilient cache mode active):", JSON.stringify(errInfo));
     return;
   }
 
@@ -166,6 +167,11 @@ const hgEventsSubscribers = new Set<(events: HgEventItem[]) => void>();
 const venuePhotosSubscribers = new Set<(photos: VenuePhoto[]) => void>();
 const teamMembersSubscribers = new Set<(members: TeamMember[]) => void>();
 
+function getCachedOrLocal<T>(cacheKey: string, storageKey: string, ttlMs: number, loader: () => T): T {
+  const cached = firestoreCache.get<T>(cacheKey, storageKey, ttlMs);
+  return cached?.data !== undefined ? cached.data : loader();
+}
+
 // ==================== PRODUCTS (CACHE-FIRST WITH TTL) ====================
 
 export function subscribeToProducts(
@@ -195,7 +201,9 @@ export function subscribeToProducts(
 
       if (snapshot.empty) {
         if (!initialData || initialData.length === 0) {
-          await seedInitialProducts(INITIAL_PRODUCTS);
+          if (!firestoreCache.isWriteQuotaCoolingDown()) {
+            await seedInitialProducts(INITIAL_PRODUCTS);
+          }
           return INITIAL_PRODUCTS;
         }
         return initialData;
@@ -225,7 +233,7 @@ export function subscribeToProducts(
       return products;
     })
     .then((freshProducts) => {
-      firestoreCache.set("products", freshProducts, DEFAULT_TTLS.PRODUCTS, "hg_products_v3");
+      firestoreCache.set("products", freshProducts, DEFAULT_TTLS.PRODUCTS);
       saveProducts(freshProducts);
       productsSubscribers.forEach((cb) => {
         try { cb(freshProducts); } catch { /* ignore */ }
@@ -243,18 +251,20 @@ export function subscribeToProducts(
 }
 
 export async function saveProductCloud(product: Product): Promise<void> {
-  const current = loadProducts();
+  const current = getCachedOrLocal("products", "hg_products_v3", DEFAULT_TTLS.PRODUCTS, loadProducts);
   const index = current.findIndex((p) => p.id === product.id);
   const updatedList = index >= 0
     ? current.map((p) => (p.id === product.id ? product : p))
     : [product, ...current];
 
   // Optimistic memory & local cache update
-  firestoreCache.set("products", updatedList, DEFAULT_TTLS.PRODUCTS, "hg_products_v3");
+  firestoreCache.set("products", updatedList, DEFAULT_TTLS.PRODUCTS);
   saveProducts(updatedList);
   productsSubscribers.forEach((cb) => {
     try { cb(updatedList); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, PRODUCTS_COLL, product.id);
@@ -280,14 +290,16 @@ export async function saveProductCloud(product: Product): Promise<void> {
 }
 
 export async function deleteProductCloud(productId: string): Promise<void> {
-  const current = loadProducts();
+  const current = getCachedOrLocal("products", "hg_products_v3", DEFAULT_TTLS.PRODUCTS, loadProducts);
   const updatedList = current.filter((p) => p.id !== productId);
 
-  firestoreCache.set("products", updatedList, DEFAULT_TTLS.PRODUCTS, "hg_products_v3");
+  firestoreCache.set("products", updatedList, DEFAULT_TTLS.PRODUCTS);
   saveProducts(updatedList);
   productsSubscribers.forEach((cb) => {
     try { cb(updatedList); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, PRODUCTS_COLL, productId);
@@ -298,6 +310,7 @@ export async function deleteProductCloud(productId: string): Promise<void> {
 }
 
 export async function seedInitialProducts(products: Product[]): Promise<void> {
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
   try {
     const batch = writeBatch(db);
     products.forEach((p) => {
@@ -315,16 +328,18 @@ export async function seedInitialProducts(products: Product[]): Promise<void> {
     });
     await batch.commit();
   } catch (err) {
-    console.warn("Failed to seed initial products:", err);
+    handleFirestoreError(err, OperationType.WRITE, PRODUCTS_COLL);
   }
 }
 
 export async function restoreCatalogCloud(newProducts: Product[]): Promise<void> {
-  firestoreCache.set("products", newProducts, DEFAULT_TTLS.PRODUCTS, "hg_products_v3");
+  firestoreCache.set("products", newProducts, DEFAULT_TTLS.PRODUCTS);
   saveProducts(newProducts);
   productsSubscribers.forEach((cb) => {
     try { cb(newProducts); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const existingDocs = await getDocs(collection(db, PRODUCTS_COLL));
@@ -351,7 +366,7 @@ export async function restoreCatalogCloud(newProducts: Product[]): Promise<void>
 }
 
 export async function mergeProductsCloud(productsToMerge: Product[]): Promise<Product[]> {
-  const current = loadProducts();
+  const current = getCachedOrLocal("products", "hg_products_v3", DEFAULT_TTLS.PRODUCTS, loadProducts);
   const byId = new Map<string, Product>();
 
   current.forEach((p) => {
@@ -374,13 +389,13 @@ export async function mergeProductsCloud(productsToMerge: Product[]): Promise<Pr
 
   const merged = Array.from(byId.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-  firestoreCache.set("products", merged, DEFAULT_TTLS.PRODUCTS, "hg_products_v3");
+  firestoreCache.set("products", merged, DEFAULT_TTLS.PRODUCTS);
   saveProducts(merged);
   productsSubscribers.forEach((cb) => {
     try { cb(merged); } catch { /* ignore */ }
   });
 
-  if (added.length > 0) {
+  if (added.length > 0 && !firestoreCache.isWriteQuotaCoolingDown()) {
     try {
       const batch = writeBatch(db);
       added.forEach((p) => {
@@ -443,7 +458,7 @@ export function subscribeToShopInfo(
       return initial;
     })
     .then((freshInfo) => {
-      firestoreCache.set("shop_info", freshInfo, DEFAULT_TTLS.SHOP_INFO, "hg_shopinfo_v3");
+      firestoreCache.set("shop_info", freshInfo, DEFAULT_TTLS.SHOP_INFO);
       saveShopInfo(freshInfo);
       shopInfoSubscribers.forEach((cb) => {
         try { cb(freshInfo); } catch { /* ignore */ }
@@ -461,11 +476,13 @@ export function subscribeToShopInfo(
 }
 
 export async function saveShopInfoCloud(info: ShopInfo): Promise<void> {
-  firestoreCache.set("shop_info", info, DEFAULT_TTLS.SHOP_INFO, "hg_shopinfo_v3");
+  firestoreCache.set("shop_info", info, DEFAULT_TTLS.SHOP_INFO);
   saveShopInfo(info);
   shopInfoSubscribers.forEach((cb) => {
     try { cb(info); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, SETTINGS_COLL, STORE_DOC_ID);
@@ -521,7 +538,7 @@ export function subscribeToRepairServices(
       return list;
     })
     .then((fresh) => {
-      firestoreCache.set("repairs", fresh, DEFAULT_TTLS.REPAIR_SERVICES, "hg_repairs_v3");
+      firestoreCache.set("repairs", fresh, DEFAULT_TTLS.REPAIR_SERVICES);
       saveRepairServices(fresh);
       repairSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -539,16 +556,18 @@ export function subscribeToRepairServices(
 }
 
 export async function saveRepairServiceCloud(service: RepairService): Promise<void> {
-  const current = loadRepairServices();
+  const current = getCachedOrLocal("repairs", "hg_repairs_v3", DEFAULT_TTLS.REPAIR_SERVICES, loadRepairServices);
   const updated = current.some((s) => s.id === service.id)
     ? current.map((s) => (s.id === service.id ? service : s))
     : [service, ...current];
 
-  firestoreCache.set("repairs", updated, DEFAULT_TTLS.REPAIR_SERVICES, "hg_repairs_v3");
+  firestoreCache.set("repairs", updated, DEFAULT_TTLS.REPAIR_SERVICES);
   saveRepairServices(updated);
   repairSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, REPAIRS_COLL, service.id);
@@ -559,14 +578,16 @@ export async function saveRepairServiceCloud(service: RepairService): Promise<vo
 }
 
 export async function deleteRepairServiceCloud(serviceId: string): Promise<void> {
-  const current = loadRepairServices();
+  const current = getCachedOrLocal("repairs", "hg_repairs_v3", DEFAULT_TTLS.REPAIR_SERVICES, loadRepairServices);
   const updated = current.filter((s) => s.id !== serviceId);
 
-  firestoreCache.set("repairs", updated, DEFAULT_TTLS.REPAIR_SERVICES, "hg_repairs_v3");
+  firestoreCache.set("repairs", updated, DEFAULT_TTLS.REPAIR_SERVICES);
   saveRepairServices(updated);
   repairSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, REPAIRS_COLL, serviceId);
@@ -624,7 +645,7 @@ export function subscribeToEvents(
       return list;
     })
     .then((fresh) => {
-      firestoreCache.set("events", fresh, DEFAULT_TTLS.EVENTS, "hg_events_v3");
+      firestoreCache.set("events", fresh, DEFAULT_TTLS.EVENTS);
       saveEvents(fresh);
       eventsSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -642,16 +663,18 @@ export function subscribeToEvents(
 }
 
 export async function saveEventCloud(event: GamingEvent): Promise<void> {
-  const current = loadEvents();
+  const current = getCachedOrLocal("events", "hg_events_v3", DEFAULT_TTLS.EVENTS, loadEvents);
   const updated = current.some((e) => e.id === event.id)
     ? current.map((e) => (e.id === event.id ? event : e))
     : [event, ...current];
 
-  firestoreCache.set("events", updated, DEFAULT_TTLS.EVENTS, "hg_events_v3");
+  firestoreCache.set("events", updated, DEFAULT_TTLS.EVENTS);
   saveEvents(updated);
   eventsSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, EVENTS_COLL, event.id);
@@ -663,14 +686,16 @@ export async function saveEventCloud(event: GamingEvent): Promise<void> {
 }
 
 export async function deleteEventCloud(eventId: string): Promise<void> {
-  const current = loadEvents();
+  const current = getCachedOrLocal("events", "hg_events_v3", DEFAULT_TTLS.EVENTS, loadEvents);
   const updated = current.filter((e) => e.id !== eventId);
 
-  firestoreCache.set("events", updated, DEFAULT_TTLS.EVENTS, "hg_events_v3");
+  firestoreCache.set("events", updated, DEFAULT_TTLS.EVENTS);
   saveEvents(updated);
   eventsSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, EVENTS_COLL, eventId);
@@ -737,7 +762,7 @@ export function subscribeToTournaments(
       return list;
     })
     .then((fresh) => {
-      firestoreCache.set("tournaments", fresh, DEFAULT_TTLS.TOURNAMENTS, "hg_tournaments_v3");
+      firestoreCache.set("tournaments", fresh, DEFAULT_TTLS.TOURNAMENTS);
       saveTournaments(fresh);
       tournamentsSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -755,16 +780,18 @@ export function subscribeToTournaments(
 }
 
 export async function saveTournamentCloud(tournament: Tournament): Promise<void> {
-  const current = loadTournaments();
+  const current = getCachedOrLocal("tournaments", "hg_tournaments_v3", DEFAULT_TTLS.TOURNAMENTS, loadTournaments);
   const updated = current.some((t) => t.id === tournament.id)
     ? current.map((t) => (t.id === tournament.id ? tournament : t))
     : [tournament, ...current];
 
-  firestoreCache.set("tournaments", updated, DEFAULT_TTLS.TOURNAMENTS, "hg_tournaments_v3");
+  firestoreCache.set("tournaments", updated, DEFAULT_TTLS.TOURNAMENTS);
   saveTournaments(updated);
   tournamentsSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, TOURNAMENTS_COLL, tournament.id);
@@ -775,14 +802,16 @@ export async function saveTournamentCloud(tournament: Tournament): Promise<void>
 }
 
 export async function deleteTournamentCloud(tournamentId: string): Promise<void> {
-  const current = loadTournaments();
+  const current = getCachedOrLocal("tournaments", "hg_tournaments_v3", DEFAULT_TTLS.TOURNAMENTS, loadTournaments);
   const updated = current.filter((t) => t.id !== tournamentId);
 
-  firestoreCache.set("tournaments", updated, DEFAULT_TTLS.TOURNAMENTS, "hg_tournaments_v3");
+  firestoreCache.set("tournaments", updated, DEFAULT_TTLS.TOURNAMENTS);
   saveTournaments(updated);
   tournamentsSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, TOURNAMENTS_COLL, tournamentId);
@@ -832,7 +861,7 @@ export function subscribeToCustomTabs(
       return list;
     })
     .then((fresh) => {
-      firestoreCache.set("custom_tabs", fresh, DEFAULT_TTLS.CUSTOM_TABS, "hg_custom_tabs_v3");
+      firestoreCache.set("custom_tabs", fresh, DEFAULT_TTLS.CUSTOM_TABS);
       saveCustomTabs(fresh);
       customTabsSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -850,16 +879,18 @@ export function subscribeToCustomTabs(
 }
 
 export async function saveCustomTabCloud(tab: CustomTab): Promise<void> {
-  const current = loadCustomTabs();
+  const current = getCachedOrLocal("custom_tabs", "hg_custom_tabs_v3", DEFAULT_TTLS.CUSTOM_TABS, loadCustomTabs);
   const updated = current.some((t) => t.id === tab.id)
     ? current.map((t) => (t.id === tab.id ? tab : t))
     : [...current, tab];
 
-  firestoreCache.set("custom_tabs", updated, DEFAULT_TTLS.CUSTOM_TABS, "hg_custom_tabs_v3");
+  firestoreCache.set("custom_tabs", updated, DEFAULT_TTLS.CUSTOM_TABS);
   saveCustomTabs(updated);
   customTabsSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, CUSTOM_TABS_COLL, tab.id);
@@ -870,14 +901,16 @@ export async function saveCustomTabCloud(tab: CustomTab): Promise<void> {
 }
 
 export async function deleteCustomTabCloud(tabId: string): Promise<void> {
-  const current = loadCustomTabs();
+  const current = getCachedOrLocal("custom_tabs", "hg_custom_tabs_v3", DEFAULT_TTLS.CUSTOM_TABS, loadCustomTabs);
   const updated = current.filter((t) => t.id !== tabId);
 
-  firestoreCache.set("custom_tabs", updated, DEFAULT_TTLS.CUSTOM_TABS, "hg_custom_tabs_v3");
+  firestoreCache.set("custom_tabs", updated, DEFAULT_TTLS.CUSTOM_TABS);
   saveCustomTabs(updated);
   customTabsSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, CUSTOM_TABS_COLL, tabId);
@@ -934,7 +967,7 @@ export function subscribeToHomeContent(
       return initial;
     })
     .then((fresh) => {
-      firestoreCache.set("home_content", fresh, DEFAULT_TTLS.HOME_CONTENT, "hg_home_content_v3");
+      firestoreCache.set("home_content", fresh, DEFAULT_TTLS.HOME_CONTENT);
       saveHomeContent(fresh);
       homeSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -952,11 +985,13 @@ export function subscribeToHomeContent(
 }
 
 export async function saveHomeContentCloud(content: HomeContent): Promise<void> {
-  firestoreCache.set("home_content", content, DEFAULT_TTLS.HOME_CONTENT, "hg_home_content_v3");
+  firestoreCache.set("home_content", content, DEFAULT_TTLS.HOME_CONTENT);
   saveHomeContent(content);
   homeSubscribers.forEach((cb) => {
     try { cb(content); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, HOME_COLL, HOME_DOC_ID);
@@ -968,14 +1003,16 @@ export async function saveHomeContentCloud(content: HomeContent): Promise<void> 
 }
 
 export async function updateBannerImageCloud(bannerImage: string): Promise<void> {
-  const current = loadHomeContent();
+  const current = getCachedOrLocal("home_content", "hg_home_content_v3", DEFAULT_TTLS.HOME_CONTENT, loadHomeContent);
   const updated = { ...current, bannerImage };
 
-  firestoreCache.set("home_content", updated, DEFAULT_TTLS.HOME_CONTENT, "hg_home_content_v3");
+  firestoreCache.set("home_content", updated, DEFAULT_TTLS.HOME_CONTENT);
   saveHomeContent(updated);
   homeSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, HOME_COLL, HOME_DOC_ID);
@@ -1017,7 +1054,7 @@ export function subscribeToActivities(
       return initial.length > 0 ? initial : INITIAL_ACTIVITIES;
     })
     .then((fresh) => {
-      firestoreCache.set("activities", fresh, DEFAULT_TTLS.ACTIVITIES, "hg_activities_v3");
+      firestoreCache.set("activities", fresh, DEFAULT_TTLS.ACTIVITIES);
       saveActivities(fresh);
       activitiesSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -1035,11 +1072,13 @@ export function subscribeToActivities(
 }
 
 export async function saveActivitiesCloud(activities: ActivityItem[]): Promise<void> {
-  firestoreCache.set("activities", activities, DEFAULT_TTLS.ACTIVITIES, "hg_activities_v3");
+  firestoreCache.set("activities", activities, DEFAULT_TTLS.ACTIVITIES);
   saveActivities(activities);
   activitiesSubscribers.forEach((cb) => {
     try { cb(activities); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, HOME_COLL, ACTIVITIES_DOC_ID);
@@ -1085,7 +1124,7 @@ export function subscribeToActivitiesBanner(
       return initial?.title ? initial : DEFAULT_ACTIVITIES_BANNER;
     })
     .then((fresh) => {
-      firestoreCache.set("activities_banner", fresh, DEFAULT_TTLS.ACTIVITIES, "hg_activities_banner_v3");
+      firestoreCache.set("activities_banner", fresh, DEFAULT_TTLS.ACTIVITIES);
       saveActivitiesBanner(fresh);
       bannerSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -1103,11 +1142,13 @@ export function subscribeToActivitiesBanner(
 }
 
 export async function saveActivitiesBannerCloud(banner: ActivitiesBannerInfo): Promise<void> {
-  firestoreCache.set("activities_banner", banner, DEFAULT_TTLS.ACTIVITIES, "hg_activities_banner_v3");
+  firestoreCache.set("activities_banner", banner, DEFAULT_TTLS.ACTIVITIES);
   saveActivitiesBanner(banner);
   bannerSubscribers.forEach((cb) => {
     try { cb(banner); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, HOME_COLL, ACTIVITIES_BANNER_DOC_ID);
@@ -1161,7 +1202,7 @@ export function subscribeToHgEvents(
       return Array.isArray(initial) && initial.length > 0 ? initial : INITIAL_HG_EVENTS;
     })
     .then((fresh) => {
-      firestoreCache.set("hg_events", fresh, DEFAULT_TTLS.HG_EVENTS, "hg_hgevents_v3");
+      firestoreCache.set("hg_events", fresh, DEFAULT_TTLS.HG_EVENTS);
       saveHgEvents(fresh);
       hgEventsSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -1179,11 +1220,13 @@ export function subscribeToHgEvents(
 }
 
 export async function saveHgEventsCloud(events: HgEventItem[]): Promise<void> {
-  firestoreCache.set("hg_events", events, DEFAULT_TTLS.HG_EVENTS, "hg_hgevents_v3");
+  firestoreCache.set("hg_events", events, DEFAULT_TTLS.HG_EVENTS);
   saveHgEvents(events);
   hgEventsSubscribers.forEach((cb) => {
     try { cb(events); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, HOME_COLL, HG_EVENTS_DOC_ID);
@@ -1194,7 +1237,7 @@ export async function saveHgEventsCloud(events: HgEventItem[]): Promise<void> {
       { merge: true }
     );
   } catch (err) {
-    console.warn("Firestore saveHgEventsCloud notice:", err);
+    handleFirestoreError(err, OperationType.WRITE, `${HOME_COLL}/${HG_EVENTS_DOC_ID}`);
   }
 }
 
@@ -1236,7 +1279,7 @@ export function subscribeToVenuePhotos(
       return list;
     })
     .then((fresh) => {
-      firestoreCache.set("venue_photos", fresh, DEFAULT_TTLS.VENUE_PHOTOS, "hg_venue_photos_v3");
+      firestoreCache.set("venue_photos", fresh, DEFAULT_TTLS.VENUE_PHOTOS);
       saveVenuePhotos(fresh);
       venuePhotosSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -1254,16 +1297,18 @@ export function subscribeToVenuePhotos(
 }
 
 export async function saveVenuePhotoCloud(photo: VenuePhoto): Promise<void> {
-  const current = loadVenuePhotos();
+  const current = getCachedOrLocal("venue_photos", "hg_venue_photos_v3", DEFAULT_TTLS.VENUE_PHOTOS, loadVenuePhotos);
   const updated = current.some((p) => p.id === photo.id)
     ? current.map((p) => (p.id === photo.id ? photo : p))
     : [photo, ...current];
 
-  firestoreCache.set("venue_photos", updated, DEFAULT_TTLS.VENUE_PHOTOS, "hg_venue_photos_v3");
+  firestoreCache.set("venue_photos", updated, DEFAULT_TTLS.VENUE_PHOTOS);
   saveVenuePhotos(updated);
   venuePhotosSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, VENUE_PHOTOS_COLL, photo.id);
@@ -1275,14 +1320,16 @@ export async function saveVenuePhotoCloud(photo: VenuePhoto): Promise<void> {
 }
 
 export async function deleteVenuePhotoCloud(photoId: string): Promise<void> {
-  const current = loadVenuePhotos();
+  const current = getCachedOrLocal("venue_photos", "hg_venue_photos_v3", DEFAULT_TTLS.VENUE_PHOTOS, loadVenuePhotos);
   const updated = current.filter((p) => p.id !== photoId);
 
-  firestoreCache.set("venue_photos", updated, DEFAULT_TTLS.VENUE_PHOTOS, "hg_venue_photos_v3");
+  firestoreCache.set("venue_photos", updated, DEFAULT_TTLS.VENUE_PHOTOS);
   saveVenuePhotos(updated);
   venuePhotosSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, VENUE_PHOTOS_COLL, photoId);
@@ -1332,7 +1379,7 @@ export function subscribeToTeamMembers(
       return list;
     })
     .then((fresh) => {
-      firestoreCache.set("team_members", fresh, DEFAULT_TTLS.TEAM_MEMBERS, "hg_team_members_v3");
+      firestoreCache.set("team_members", fresh, DEFAULT_TTLS.TEAM_MEMBERS);
       saveTeamMembers(fresh);
       teamMembersSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
@@ -1350,16 +1397,18 @@ export function subscribeToTeamMembers(
 }
 
 export async function saveTeamMemberCloud(member: TeamMember): Promise<void> {
-  const current = loadTeamMembers();
+  const current = getCachedOrLocal("team_members", "hg_team_members_v3", DEFAULT_TTLS.TEAM_MEMBERS, loadTeamMembers);
   const updated = current.some((m) => m.id === member.id)
     ? current.map((m) => (m.id === member.id ? member : m))
     : [...current, member];
 
-  firestoreCache.set("team_members", updated, DEFAULT_TTLS.TEAM_MEMBERS, "hg_team_members_v3");
+  firestoreCache.set("team_members", updated, DEFAULT_TTLS.TEAM_MEMBERS);
   saveTeamMembers(updated);
   teamMembersSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, TEAM_MEMBERS_COLL, member.id);
@@ -1371,14 +1420,16 @@ export async function saveTeamMemberCloud(member: TeamMember): Promise<void> {
 }
 
 export async function deleteTeamMemberCloud(memberId: string): Promise<void> {
-  const current = loadTeamMembers();
+  const current = getCachedOrLocal("team_members", "hg_team_members_v3", DEFAULT_TTLS.TEAM_MEMBERS, loadTeamMembers);
   const updated = current.filter((m) => m.id !== memberId);
 
-  firestoreCache.set("team_members", updated, DEFAULT_TTLS.TEAM_MEMBERS, "hg_team_members_v3");
+  firestoreCache.set("team_members", updated, DEFAULT_TTLS.TEAM_MEMBERS);
   saveTeamMembers(updated);
   teamMembersSubscribers.forEach((cb) => {
     try { cb(updated); } catch { /* ignore */ }
   });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
 
   try {
     const docRef = doc(db, TEAM_MEMBERS_COLL, memberId);

@@ -4,25 +4,25 @@ import {
   ShieldCheck,
   QrCode,
   Download,
-  Share2,
-  Sparkles,
   Award,
   CheckCircle2,
   AlertTriangle,
   Copy,
   Check,
-  Calendar,
   Gamepad2,
   Trash2,
   Edit3,
+  Plus,
 } from "lucide-react";
-import { generateSvgQrDataUri } from "../services/esportService";
+import { EsportPartnerLogo, generateSvgQrDataUri } from "../services/esportService";
 
 interface EsportDigitalLicenseCardProps {
   license: EsportLicense;
   showActions?: boolean;
   onVerifyClick?: () => void;
   customLogoUrl?: string;
+  partnerLogos?: EsportPartnerLogo[];
+  onManagePartners?: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
 }
@@ -32,6 +32,8 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
   showActions = true,
   onVerifyClick,
   customLogoUrl,
+  partnerLogos,
+  onManagePartners,
   onEdit,
   onDelete,
 }) => {
@@ -43,20 +45,41 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
     ? license.qrCodeData
     : generateSvgQrDataUri(license.qrCodeData || license.id);
 
+  const normalizedPartners: EsportPartnerLogo[] = [0, 1, 2].map((i) => ({
+    name: partnerLogos?.[i]?.name || "",
+    logoUrl: partnerLogos?.[i]?.logoUrl || "",
+  }));
+  const activePartners = normalizedPartners.filter((p) => Boolean(p.logoUrl && p.logoUrl.trim()));
+  const hasAnyPartner = activePartners.length > 0;
+
   const handleCopyId = () => {
     navigator.clipboard.writeText(license.id);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownloadImage = () => {
+  const loadImageForCanvas = (src: string): Promise<HTMLImageElement | null> =>
+    new Promise((resolve) => {
+      if (!src) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      if (!src.startsWith("data:")) {
+        img.crossOrigin = "anonymous";
+      }
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+
+  const handleDownloadImage = async () => {
     if (!cardRef.current) return;
     setIsExporting(true);
 
     try {
-      const card = cardRef.current;
       const width = 640;
-      const height = 400;
+      const height = 420;
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
@@ -87,38 +110,69 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
       // Top title
       ctx.fillStyle = "#00FF88";
       ctx.font = "bold 14px Orbitron, sans-serif";
-      ctx.fillText("HOUSE GAME ESPORT • LICENCE OFFICIELLE", 30, 42);
+      ctx.fillText("HOUSE GAME ESPORT • LICENCE OFFICIELLE", 30, 40);
 
       // Status
       ctx.fillStyle = license.status === "Active" ? "#10B981" : "#F59E0B";
       ctx.font = "bold 12px sans-serif";
-      ctx.fillText(`STATUT : ${(license.status || "ACTIVE").toUpperCase()}`, width - 180, 42);
+      ctx.fillText(`STATUT : ${(license.status || "ACTIVE").toUpperCase()}`, width - 175, 40);
 
       // GamerTag & Full Name
       ctx.fillStyle = "#FFFFFF";
       ctx.font = "bold 26px Orbitron, sans-serif";
-      ctx.fillText(license.gamerTag, 30, 95);
+      ctx.fillText(license.gamerTag, 30, 92);
 
       ctx.fillStyle = "#A0AEC0";
       ctx.font = "14px sans-serif";
-      ctx.fillText(`Nom : ${license.fullName}`, 30, 125);
-      ctx.fillText(`Rang : ${license.rankLevel}  |  Points : ${license.totalPoints || 0} pts`, 30, 150);
+      ctx.fillText(`Nom : ${license.fullName}`, 30, 120);
+      ctx.fillText(`Rang : ${license.rankLevel}  |  Points : ${license.totalPoints || 0} pts`, 30, 145);
 
       // License Number
       ctx.fillStyle = "#3E9BFF";
       ctx.font = "bold 16px monospace";
-      ctx.fillText(`N° LICENCE : ${license.id}`, 30, 200);
+      ctx.fillText(`N° LICENCE : ${license.id}`, 30, 192);
 
       // Validity
       ctx.fillStyle = "#718096";
       ctx.font = "12px sans-serif";
-      ctx.fillText(`Émise le : ${license.issuedAt}  •  Expire le : ${license.expiresAt}`, 30, 230);
-      ctx.fillText(`Spécialités : ${license.gameSpecialties?.join(", ") || "Multi-gaming"}`, 30, 255);
+      ctx.fillText(`Émise le : ${license.issuedAt}  •  Expire le : ${license.expiresAt}`, 30, 220);
+      ctx.fillText(`Spécialités : ${license.gameSpecialties?.join(", ") || "Multi-gaming"}`, 30, 245);
+
+      // Partner logos strip on exported PNG
+      if (hasAnyPartner) {
+        ctx.fillStyle = "#94A3B8";
+        ctx.font = "bold 10px monospace";
+        ctx.fillText("PARTENAIRES OFFICIELS :", 30, 285);
+
+        const loadedImgs = await Promise.all(
+          activePartners.slice(0, 3).map((p) => loadImageForCanvas(p.logoUrl))
+        );
+        let xCursor = 30;
+        const boxW = 92;
+        const boxH = 40;
+        const boxY = 296;
+        loadedImgs.forEach((img, idx) => {
+          ctx.fillStyle = "rgba(255,255,255,0.95)";
+          ctx.fillRect(xCursor, boxY, boxW, boxH);
+          if (img && img.width > 0 && img.height > 0) {
+            const pad = 5;
+            const scale = Math.min((boxW - pad * 2) / img.width, (boxH - pad * 2) / img.height);
+            const dw = img.width * scale;
+            const dh = img.height * scale;
+            ctx.drawImage(img, xCursor + (boxW - dw) / 2, boxY + (boxH - dh) / 2, dw, dh);
+          } else {
+            ctx.fillStyle = "#0F172A";
+            ctx.font = "bold 10px sans-serif";
+            ctx.fillText(activePartners[idx]?.name || `Partenaire ${idx + 1}`, xCursor + 8, boxY + 24);
+          }
+          xCursor += boxW + 12;
+        });
+      }
 
       // Security watermark
-      ctx.fillStyle = "#2D3748";
+      ctx.fillStyle = "#475569";
       ctx.font = "10px monospace";
-      ctx.fillText("CERTIFIÉ PAR HOUSE GAME SARL • YAOUNDÉ CAMEROUN • REPRODUCTION STRICTEMENT INTERDITE", 30, 365);
+      ctx.fillText("CERTIFIÉ PAR HOUSE GAME SARL • YAOUNDÉ CAMEROUN • REPRODUCTION INTERDITE", 30, 392);
 
       // Export to PNG
       const link = document.createElement("a");
@@ -135,75 +189,74 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
   const getRankBadgeColor = (rank: string) => {
     switch (rank) {
       case "Master":
-        return "bg-gradient-to-r from-amber-400 to-yellow-600 text-slate-950 border-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.5)]";
+        return "bg-gradient-to-r from-amber-400 to-yellow-600 text-slate-950 border-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.45)]";
       case "Élite":
-        return "bg-gradient-to-r from-purple-500 to-indigo-600 text-white border-purple-400 shadow-[0_0_15px_rgba(168,85,247,0.5)]";
+        return "bg-gradient-to-r from-purple-500 to-indigo-600 text-white border-purple-400 shadow-[0_0_10px_rgba(168,85,247,0.45)]";
       case "Pro":
-        return "bg-gradient-to-r from-[#00FF88] to-emerald-600 text-slate-950 border-[#00FF88] shadow-[0_0_15px_rgba(0,255,136,0.5)]";
+        return "bg-gradient-to-r from-[#00FF88] to-emerald-600 text-slate-950 border-[#00FF88] shadow-[0_0_10px_rgba(0,255,136,0.45)]";
       case "Challenger":
-        return "bg-gradient-to-r from-[#3E9BFF] to-blue-700 text-white border-[#3E9BFF] shadow-[0_0_15px_rgba(62,155,255,0.5)]";
+        return "bg-gradient-to-r from-[#3E9BFF] to-blue-700 text-white border-[#3E9BFF] shadow-[0_0_10px_rgba(62,155,255,0.45)]";
       default:
         return "bg-slate-800 text-slate-200 border-slate-600";
     }
   };
 
   return (
-    <div className="space-y-4 max-w-xl mx-auto">
+    <div className="flex flex-col justify-between space-y-2 w-full max-w-md mx-auto">
       {/* CARD BODY */}
       <div
         ref={cardRef}
-        className="relative overflow-hidden rounded-3xl border-2 border-emerald-500/40 bg-gradient-to-br from-[#090D15] via-[#0F1626] to-[#07090F] p-6 sm:p-8 shadow-[0_20px_60px_rgba(0,0,0,0.8)] backdrop-blur-xl transition hover:border-emerald-400/80 hover:shadow-[0_25px_70px_rgba(0,255,136,0.18)]"
+        className="relative flex-1 flex flex-col justify-between overflow-hidden rounded-2xl border border-emerald-500/40 bg-gradient-to-br from-[#090D15] via-[#0F1626] to-[#07090F] p-3.5 sm:p-4 shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-xl transition hover:border-emerald-400/80 hover:shadow-[0_18px_46px_rgba(0,255,136,0.16)]"
       >
         {/* Futuristic Glowing Grid & Ambient Lights */}
-        <div className="pointer-events-none absolute -top-24 -left-24 h-64 w-64 rounded-full bg-[#00FF88]/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 -right-24 h-64 w-64 rounded-full bg-[#3E9BFF]/15 blur-3xl" />
-        <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-full w-full bg-[radial-gradient(#ffffff08_1px,transparent_1px)] [background-size:16px_16px] opacity-40" />
+        <div className="pointer-events-none absolute -top-20 -left-20 h-44 w-44 rounded-full bg-[#00FF88]/12 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 -right-20 h-44 w-44 rounded-full bg-[#3E9BFF]/12 blur-3xl" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(#ffffff07_1px,transparent_1px)] [background-size:14px_14px] opacity-40" />
 
         {/* Card Header */}
-        <div className="relative z-10 flex items-start justify-between border-b border-white/10 pb-4">
-          <div className="flex items-center gap-3">
+        <div className="relative z-10 flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
             {customLogoUrl ? (
-              <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-lg border border-emerald-500/40 bg-black/50 p-1">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-emerald-500/40 bg-black/50 p-0.5">
                 <img src={customLogoUrl} alt="Logo Esport" className="h-full w-full object-contain" />
               </div>
             ) : (
-              /* Holographic Chip */
-              <div className="flex h-10 w-12 items-center justify-center rounded-lg border border-amber-400/50 bg-gradient-to-br from-amber-300/40 via-yellow-500/20 to-amber-600/40 shadow-inner">
-                <div className="grid grid-cols-2 gap-1 opacity-70">
-                  <div className="h-2 w-3 rounded-sm border border-amber-300/60" />
-                  <div className="h-2 w-3 rounded-sm border border-amber-300/60" />
-                  <div className="h-2 w-3 rounded-sm border border-amber-300/60" />
-                  <div className="h-2 w-3 rounded-sm border border-amber-300/60" />
+              <div className="flex h-7 w-9 shrink-0 items-center justify-center rounded-md border border-amber-400/50 bg-gradient-to-br from-amber-300/40 via-yellow-500/20 to-amber-600/40 shadow-inner">
+                <div className="grid grid-cols-2 gap-0.5 opacity-70">
+                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
+                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
+                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
+                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
                 </div>
               </div>
             )}
 
-            <div>
-              <div className="flex items-center gap-1.5 font-['Orbitron'] text-xs font-black tracking-widest text-[#00FF88]">
-                <ShieldCheck size={14} />
-                <span>HOUSE GAME ESPORT</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1 font-['Orbitron'] text-[10px] font-black tracking-wider text-[#00FF88] truncate">
+                <ShieldCheck size={12} className="shrink-0" />
+                <span className="truncate">HOUSE GAME ESPORT</span>
               </div>
-              <div className="font-['JetBrains_Mono'] text-[10px] text-slate-400">
-                CARTE DE COMPÉTITEUR OFFICIEL
+              <div className="font-['JetBrains_Mono'] text-[9px] text-slate-400 truncate">
+                LICENCE OFFICIELLE
               </div>
             </div>
           </div>
 
           {/* Status Badge & Delete Icon */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-['JetBrains_Mono'] text-[11px] font-bold border ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-['JetBrains_Mono'] text-[9px] font-bold border ${
                 license.status === "Active"
-                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-[0_0_12px_rgba(16,185,129,0.3)]"
+                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
                   : license.status === "Suspendue"
                   ? "bg-amber-500/20 text-amber-300 border-amber-500/50"
                   : "bg-rose-500/20 text-rose-300 border-rose-500/50"
               }`}
             >
               {license.status === "Active" ? (
-                <CheckCircle2 size={12} className="text-emerald-400" />
+                <CheckCircle2 size={10} className="text-emerald-400" />
               ) : (
-                <AlertTriangle size={12} className="text-amber-400" />
+                <AlertTriangle size={10} className="text-amber-400" />
               )}
               <span>{(license.status || "ACTIVE").toUpperCase()}</span>
             </span>
@@ -216,19 +269,19 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
                   onDelete();
                 }}
                 title="Supprimer cette carte de licence"
-                className="p-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/25 hover:text-rose-200 transition"
+                className="p-1 rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/25 hover:text-rose-200 transition"
               >
-                <Trash2 size={13} />
+                <Trash2 size={11} />
               </button>
             )}
           </div>
         </div>
 
         {/* Card Main Info */}
-        <div className="relative z-10 py-6 grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
-          {/* Avatar / Photo */}
-          <div className="sm:col-span-4 flex flex-col items-center sm:items-start text-center sm:text-left">
-            <div className="relative h-24 w-24 sm:h-28 sm:w-28 rounded-2xl overflow-hidden border-2 border-emerald-400/60 bg-[#121624] shadow-[0_0_20px_rgba(0,255,136,0.25)]">
+        <div className="relative z-10 py-3 flex items-start gap-3">
+          {/* Avatar / Photo + Rank */}
+          <div className="flex flex-col items-center shrink-0">
+            <div className="relative h-16 w-16 rounded-xl overflow-hidden border-2 border-emerald-400/60 bg-[#121624] shadow-[0_0_14px_rgba(0,255,136,0.2)]">
               {license.photoUrl ? (
                 <img
                   src={license.photoUrl}
@@ -236,130 +289,198 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center font-['Orbitron'] text-2xl font-bold text-emerald-400 bg-gradient-to-br from-emerald-950 to-slate-900">
+                <div className="flex h-full w-full items-center justify-center font-['Orbitron'] text-lg font-bold text-emerald-400 bg-gradient-to-br from-emerald-950 to-slate-900">
                   {(license.gamerTag || "HG").slice(0, 2).toUpperCase()}
                 </div>
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
             </div>
 
-            {/* Rank Level Pill */}
-            <div className="mt-2.5">
+            <div className="mt-1.5">
               <span
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 font-['Orbitron'] text-[10px] font-black border uppercase tracking-wider ${getRankBadgeColor(
+                className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-['Orbitron'] text-[8px] font-black border uppercase tracking-wider ${getRankBadgeColor(
                   license.rankLevel
                 )}`}
               >
-                <Award size={11} />
-                <span>RANG {license.rankLevel}</span>
+                <Award size={9} />
+                <span>{license.rankLevel}</span>
               </span>
             </div>
           </div>
 
           {/* Player details */}
-          <div className="sm:col-span-8 space-y-3">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <div>
-              <div className="font-['Orbitron'] text-2xl sm:text-3xl font-black text-white tracking-tight drop-shadow-md">
+              <div
+                className="font-['Orbitron'] text-base sm:text-lg font-black text-white tracking-tight truncate"
+                title={license.gamerTag}
+              >
                 {license.gamerTag}
               </div>
-              <div className="font-['Chakra_Petch'] text-sm font-semibold text-slate-300">
+              <div
+                className="font-['Chakra_Petch'] text-xs font-semibold text-slate-300 truncate"
+                title={license.fullName}
+              >
                 {license.fullName}
               </div>
             </div>
 
-            {/* Specialties & Points */}
-            <div className="grid grid-cols-2 gap-2 text-xs font-['JetBrains_Mono'] pt-1">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-2">
-                <span className="text-[10px] text-slate-400 block">POINTS HG</span>
-                <strong className="text-emerald-400 font-['Orbitron'] text-sm">
+            {/* Compact Stats */}
+            <div className="grid grid-cols-2 gap-1.5 text-[10px] font-['JetBrains_Mono']">
+              <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+                <span className="text-[8px] text-slate-400 block leading-tight">POINTS HG</span>
+                <strong className="text-emerald-400 font-['Orbitron'] text-[11px]">
                   {license.totalPoints || 0} pts
                 </strong>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-white/5 p-2">
-                <span className="text-[10px] text-slate-400 block">CONTACT VALIDÉ</span>
-                <strong className="text-slate-200 text-xs truncate block">
-                  {license.phoneMasked || "Non communiqué"}
+              <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 min-w-0">
+                <span className="text-[8px] text-slate-400 block leading-tight">CONTACT</span>
+                <strong className="text-slate-200 text-[10px] truncate block">
+                  {license.phoneMasked || "—"}
                 </strong>
               </div>
             </div>
 
             {/* Game Tags */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              {license.gameSpecialties?.map((game, i) => (
-                <span
-                  key={i}
-                  className="rounded-md border border-[#3E9BFF]/30 bg-[#3E9BFF]/10 px-2 py-0.5 font-['JetBrains_Mono'] text-[10px] text-[#3E9BFF]"
-                >
-                  <Gamepad2 size={10} className="inline mr-1" />
-                  {game}
-                </span>
-              ))}
-            </div>
+            {license.gameSpecialties && license.gameSpecialties.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                {license.gameSpecialties.slice(0, 2).map((game, i) => (
+                  <span
+                    key={i}
+                    className="inline-flex items-center rounded border border-[#3E9BFF]/30 bg-[#3E9BFF]/10 px-1.5 py-0.5 font-['JetBrains_Mono'] text-[9px] text-[#3E9BFF] truncate max-w-full"
+                  >
+                    <Gamepad2 size={9} className="mr-1 shrink-0" />
+                    <span className="truncate">{game}</span>
+                  </span>
+                ))}
+                {license.gameSpecialties.length > 2 && (
+                  <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-['JetBrains_Mono'] text-[9px] text-slate-400">
+                    +{license.gameSpecialties.length - 2}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
+        {/* 3 Official Partners Logos Strip */}
+        {(hasAnyPartner || onManagePartners) && (
+          <div className="relative z-10 border-t border-white/10 py-2">
+            <div className="flex items-center justify-between mb-1">
+              <span className="font-['JetBrains_Mono'] text-[8px] font-bold tracking-widest text-slate-400 uppercase">
+                Partenaires officiels
+              </span>
+              {onManagePartners && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onManagePartners();
+                  }}
+                  className="inline-flex items-center gap-0.5 font-['JetBrains_Mono'] text-[8px] font-bold text-emerald-400 hover:text-emerald-300 transition"
+                >
+                  <Edit3 size={8} />
+                  <span>Gérer (3)</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {normalizedPartners.map((partner, idx) =>
+                partner.logoUrl ? (
+                  <div
+                    key={idx}
+                    title={partner.name || `Partenaire ${idx + 1}`}
+                    className="h-7 rounded-md bg-white/95 border border-white/25 px-1.5 py-0.5 flex items-center justify-center shadow-sm overflow-hidden"
+                  >
+                    <img
+                      src={partner.logoUrl}
+                      alt={partner.name || `Logo partenaire ${idx + 1}`}
+                      className="max-h-5 max-w-full object-contain"
+                    />
+                  </div>
+                ) : onManagePartners ? (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onManagePartners();
+                    }}
+                    className="h-7 rounded-md border border-dashed border-white/15 bg-white/[0.03] hover:border-emerald-400/50 hover:bg-emerald-500/10 flex items-center justify-center gap-1 font-['JetBrains_Mono'] text-[8px] text-slate-400 hover:text-emerald-300 transition"
+                  >
+                    <Plus size={9} />
+                    <span>Logo {idx + 1}</span>
+                  </button>
+                ) : (
+                  <div
+                    key={idx}
+                    className="h-7 rounded-md border border-white/5 bg-white/[0.02] flex items-center justify-center font-['JetBrains_Mono'] text-[8px] text-slate-600"
+                  >
+                    •
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Card Footer: Number & QR Code */}
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-white/10 pt-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="font-['JetBrains_Mono'] text-xs text-slate-400">ID LICENCE :</span>
-              <span className="font-['Orbitron'] text-sm font-black text-white tracking-wider">
+        <div className="relative z-10 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-1">
+              <span className="font-['JetBrains_Mono'] text-[9px] text-slate-400 shrink-0">ID :</span>
+              <span className="font-['Orbitron'] text-[11px] font-black text-white tracking-wide truncate">
                 {license.id}
               </span>
               <button
+                type="button"
                 onClick={handleCopyId}
-                className="p-1 text-slate-400 hover:text-white transition"
+                className="p-0.5 text-slate-400 hover:text-white transition shrink-0"
                 title="Copier le numéro"
               >
-                {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                {copied ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
               </button>
             </div>
-            <div className="flex items-center gap-3 font-['JetBrains_Mono'] text-[10px] text-slate-500">
-              <span>Émise : {license.issuedAt}</span>
-              <span>•</span>
-              <span>Expiration : {license.expiresAt}</span>
+            <div className="font-['JetBrains_Mono'] text-[9px] text-slate-500 truncate">
+              Émise : {license.issuedAt} • Exp : {license.expiresAt}
             </div>
           </div>
 
           {/* QR Code Container */}
-          <div className="flex items-center gap-3 self-end sm:self-auto">
-            <div className="h-14 w-14 rounded-xl border border-emerald-500/40 bg-black p-1 shadow-md">
+          <div className="shrink-0">
+            <div className="h-10 w-10 rounded-lg border border-emerald-500/40 bg-black p-0.5 shadow-md">
               <img
                 src={qrUri}
                 alt={`QR Code ${license.id}`}
                 className="h-full w-full object-contain"
               />
             </div>
-            <div className="text-[9px] font-['JetBrains_Mono'] text-slate-400 leading-tight hidden sm:block">
-              SCAN DE
-              <br />
-              CONTRÔLE
-              <br />
-              <strong className="text-[#00FF88]">OFFICIEL</strong>
-            </div>
           </div>
         </div>
       </div>
 
-      {/* ACTION BUTTONS (Download / Verify / Delete) */}
+      {/* ACTION BUTTONS (Download / Verify / Edit / Delete) */}
       {showActions && (
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
+            type="button"
             onClick={handleDownloadImage}
             disabled={isExporting}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_20px_rgba(16,185,129,0.3)] hover:from-emerald-500 hover:to-teal-500 transition active:scale-95 disabled:opacity-50"
+            className="flex flex-1 min-w-[110px] items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-2.5 py-1.5 font-['JetBrains_Mono'] text-[10px] font-bold text-white shadow-[0_0_12px_rgba(16,185,129,0.25)] hover:from-emerald-500 hover:to-teal-500 transition active:scale-95 disabled:opacity-50"
           >
-            <Download size={14} />
-            <span>{isExporting ? "Génération de l'image..." : "Télécharger ma carte (PNG)"}</span>
+            <Download size={12} />
+            <span>{isExporting ? "Export..." : "Télécharger PNG"}</span>
           </button>
 
           {onVerifyClick && (
             <button
+              type="button"
               onClick={onVerifyClick}
-              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 font-['JetBrains_Mono'] text-xs text-slate-300 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-white transition"
+              className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 font-['JetBrains_Mono'] text-[10px] text-slate-300 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-white transition"
             >
-              <QrCode size={14} className="text-emerald-400" />
+              <QrCode size={12} className="text-emerald-400" />
               <span>Vérifier</span>
             </button>
           )}
@@ -369,10 +490,9 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
               type="button"
               onClick={onEdit}
               title="Modifier les informations de la licence"
-              className="flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 transition active:scale-95"
+              className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-1.5 font-['JetBrains_Mono'] text-[10px] font-bold text-amber-300 transition active:scale-95"
             >
-              <Edit3 size={14} />
-              <span>Modifier</span>
+              <Edit3 size={12} />
             </button>
           )}
 
@@ -381,10 +501,9 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
               type="button"
               onClick={onDelete}
               title="Supprimer définitivement cette licence"
-              className="flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-rose-300 hover:text-rose-200 transition active:scale-95"
+              className="flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1.5 font-['JetBrains_Mono'] text-[10px] font-bold text-rose-300 hover:text-rose-200 transition active:scale-95"
             >
-              <Trash2 size={14} />
-              <span>Supprimer</span>
+              <Trash2 size={12} />
             </button>
           )}
         </div>
@@ -392,3 +511,4 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
     </div>
   );
 };
+

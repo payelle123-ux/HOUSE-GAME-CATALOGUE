@@ -82,8 +82,8 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
       propSelectedTournamentId &&
       publishedRankings.some((r) => r.tournamentId === propSelectedTournamentId)
     ) {
-      setSelectedTournamentId(propSelectedTournamentId);
-      setSelectedCategory("Toutes");
+      setSelectedTournamentId((prev) => (prev === propSelectedTournamentId ? prev : propSelectedTournamentId));
+      setSelectedCategory((prev) => (prev === "Toutes" ? prev : "Toutes"));
     }
   }, [propSelectedTournamentId, publishedRankings]);
 
@@ -92,7 +92,8 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
       filteredRankings.length > 0 &&
       (!selectedTournamentId || !filteredRankings.some((r) => r.tournamentId === selectedTournamentId))
     ) {
-      setSelectedTournamentId(filteredRankings[0].tournamentId);
+      const nextId = filteredRankings[0].tournamentId;
+      setSelectedTournamentId((prev) => (prev === nextId ? prev : nextId));
     }
   }, [filteredRankings, selectedTournamentId]);
 

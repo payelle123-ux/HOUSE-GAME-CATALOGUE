@@ -546,7 +546,9 @@ export const HgEventTab: React.FC<HgEventTabProps> = ({
                     <div className="relative z-10 w-full h-full flex items-center justify-center px-6 py-4">
                       <img
                         src={bannerImageSrc}
-                        alt={event.title || "Logo Concept House Game"}
+                        alt={`${event.title || "Concept"} — Événement Gaming HOUSE GAME Yaoundé Cameroun`}
+                        loading="lazy"
+                        decoding="async"
                         style={{
                           maxHeight: customHeight ? `${Math.round(customHeight * 0.72)}px` : "140px",
                           maxWidth: "85%",
@@ -559,7 +561,9 @@ export const HgEventTab: React.FC<HgEventTabProps> = ({
                   <>
                     <img
                       src={bannerImageSrc}
-                      alt={event.title || "Événement House Game"}
+                      alt={`${event.title || "Événement"} — Événement Gaming HOUSE GAME Cameroun`}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0E121B] via-[#0E121B]/60 to-black/30 pointer-events-none" />
@@ -668,7 +672,9 @@ export const HgEventTab: React.FC<HgEventTabProps> = ({
                           >
                             <img
                               src={event.nextEdition.flyerUrl}
-                              alt={event.nextEdition.title || "Flyer"}
+                              alt={`${event.nextEdition.title || "Affiche"} — Événement HOUSE GAME Yaoundé`}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover object-center group-hover/flyer:scale-108 transition-transform duration-500"
                             />
                             <div className="absolute inset-0 bg-gradient-to-t from-[#121624] via-transparent to-transparent opacity-80 group-hover/flyer:opacity-40 transition-opacity duration-300" />
@@ -809,7 +815,9 @@ export const HgEventTab: React.FC<HgEventTabProps> = ({
                             >
                               <img
                                 src={arc.imageUrl}
-                                alt={arc.title}
+                                alt={`${arc.title} — Archive Événement HOUSE GAME Cameroun`}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover group-hover/arc:scale-110 transition-transform duration-500"
                               />
                               <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent opacity-70 group-hover/arc:opacity-90 transition-opacity" />

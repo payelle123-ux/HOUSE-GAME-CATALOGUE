@@ -98,8 +98,13 @@ import {
   exportToCsv,
   maskPhoneNumber,
   EsportBannerConfig,
+  EsportPartnerLogo,
+  DEFAULT_PARTNER_LOGOS,
+  normalizePartnerLogos,
   loadEsportBannerConfig,
   saveEsportBannerConfig,
+  subscribeToEsportBannerConfig,
+  saveEsportBannerConfigCloud,
   compressLogoPreservingAlpha,
   DEFAULT_ESPORT_BANNER_CONFIG,
   getTournamentShareUrl,
@@ -148,7 +153,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 
   useEffect(() => {
     if (initialSubView) {
-      setSubView(initialSubView);
+      setSubView((prev) => (prev === initialSubView ? prev : initialSubView));
     }
   }, [initialSubView]);
 
@@ -158,7 +163,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 
   // Sync state whenever global admin status changes
   useEffect(() => {
-    setIsEsportAdminUnlocked(isAdmin);
+    setIsEsportAdminUnlocked((prev) => (prev === isAdmin ? prev : isAdmin));
   }, [isAdmin]);
 
   // Admin PIN Gate Form State
@@ -174,7 +179,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     return loadEsportTournaments();
   });
   const [registrations, setRegistrations] = useState<EsportRegistration[]>(() => {
-    if (propRegistrations && propRegistrations.length > 0) return propRegistrations;
+    if (propRegistrations && propRegistrations.length > 0) {
+      return propRegistrations.filter((r) => r && r.id && r.tournamentId);
+    }
     return loadEsportRegistrations();
   });
 
@@ -183,24 +190,40 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     onUpdateRegistrationsRef.current = onUpdateRegistrations;
   }, [onUpdateRegistrations]);
 
+  const areRegsEqual = (a: EsportRegistration[], b: EsportRegistration[]) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (
+        a[i]?.id !== b[i]?.id ||
+        a[i]?.status !== b[i]?.status ||
+        a[i]?.licenseId !== b[i]?.licenseId ||
+        a[i]?.gamerTag !== b[i]?.gamerTag
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   // Keep registrations synced if updated from parent
   useEffect(() => {
     if (propRegistrations && propRegistrations.length > 0) {
+      const validProps = propRegistrations.filter((r) => r && r.id && r.tournamentId);
       setRegistrations((prev) => {
-        if (
-          prev.length === propRegistrations.length &&
-          prev[0]?.id === propRegistrations[0]?.id &&
-          prev[0]?.status === propRegistrations[0]?.status
-        ) {
+        if (areRegsEqual(prev, validProps)) {
           return prev;
         }
-        return propRegistrations;
+        return validProps;
       });
     }
   }, [propRegistrations]);
+
   const [licenses, setLicenses] = useState<EsportLicense[]>(() => {
     return loadEsportLicenses();
   });
+  const [licensesHydrated, setLicensesHydrated] = useState<boolean>(false);
+  const reconciledRegIdsRef = useRef<Set<string>>(new Set());
+
   const [competitionRankings, setCompetitionRankings] = useState<CompetitionRanking[]>(() => {
     return loadCompetitionRankings();
   });
@@ -211,48 +234,60 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     return loadEsportLogs();
   });
 
-  // Set initial subView if provided
-  useEffect(() => {
-    if (initialSubView) {
-      setSubView(initialSubView);
-    }
-  }, [initialSubView]);
-
   // Real-time Firestore Subscriptions & Instant Cross-Tab Sync (Mounts ONCE)
   useEffect(() => {
     const unsubRegs = subscribeToEsportRegistrations(
       (liveRegs) => {
+        const cleanLive = (liveRegs || []).filter((r) => r && r.id && r.tournamentId);
+        let didChange = false;
         setRegistrations((prev) => {
-          if (
-            prev.length === liveRegs.length &&
-            prev[0]?.id === liveRegs[0]?.id &&
-            prev[0]?.status === liveRegs[0]?.status
-          ) {
+          if (areRegsEqual(prev, cleanLive)) {
             return prev;
           }
-          return liveRegs;
+          didChange = true;
+          return cleanLive;
         });
-        saveEsportRegistrations(liveRegs);
-        onUpdateRegistrationsRef.current?.(liveRegs);
+        if (didChange) {
+          saveEsportRegistrations(cleanLive);
+          onUpdateRegistrationsRef.current?.(cleanLive);
+        }
       },
       (err) => console.warn("Registrations sync:", err)
     );
 
     const unsubLics = subscribeToEsportLicenses(
       (liveLics) => {
-        setLicenses(liveLics);
-        saveEsportLicenses(liveLics);
+        setLicenses((prev) => {
+          if (
+            prev.length === liveLics.length &&
+            prev.every(
+              (l, i) =>
+                l.id === liveLics[i]?.id &&
+                l.status === liveLics[i]?.status &&
+                l.rankLevel === liveLics[i]?.rankLevel &&
+                l.totalPoints === liveLics[i]?.totalPoints &&
+                l.gamerTag === liveLics[i]?.gamerTag
+            )
+          ) {
+            return prev;
+          }
+          return liveLics;
+        });
       },
-      (err) => console.warn("Licenses sync:", err)
+      (err) => console.warn("Licenses sync:", err),
+      () => setLicensesHydrated(true)
     );
 
     const unsubRankings = subscribeToCompetitionRankings(
       (liveRankings) => {
         setCompetitionRankings(liveRankings);
-        saveCompetitionRankings(liveRankings);
       },
       (err) => console.warn("Competition rankings sync:", err)
     );
+
+    const unsubBannerConfig = subscribeToEsportBannerConfig((liveConf) => {
+      setBannerConfig(liveConf);
+    });
 
     // Cross-tab and window event listener for instantaneous local sync
     let bc: BroadcastChannel | null = null;
@@ -316,6 +351,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       unsubRegs();
       unsubLics();
       unsubRankings();
+      unsubBannerConfig();
       if (bc) {
         try { bc.close(); } catch { /* ignore */ }
       }
@@ -325,7 +361,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     };
   }, []);
 
-  // Sync when parent tournaments change
+  // Sync when parent tournaments change (only mutate state if actually changed)
   useEffect(() => {
     if (parentTournaments) {
       setTournamentsList((prev) => {
@@ -335,17 +371,34 @@ export const EsportTab: React.FC<EsportTabProps> = ({
           const computedSlots = Math.max(pt.currentSlots || 0, prevItem?.currentSlots || 0, valCount);
           return { ...pt, currentSlots: computedSlots };
         });
+
+        const unchanged =
+          prev.length === merged.length &&
+          prev.every(
+            (p, idx) =>
+              p.id === merged[idx]?.id &&
+              p.currentSlots === merged[idx]?.currentSlots &&
+              p.title === merged[idx]?.title &&
+              p.status === merged[idx]?.status &&
+              p.maxSlots === merged[idx]?.maxSlots
+          );
+        if (unchanged) {
+          return prev;
+        }
         saveEsportTournaments(merged);
         return merged;
       });
     }
   }, [parentTournaments, registrations]);
 
-  // Auto-reconcile validated registrations with official licenses:
-  // If any player is registered with status "validée" (e.g. Naruto Esport Ranking),
-  // guarantee an active official House Game ID license exists and is displayed in "Licences & Vérifications".
+  // Auto-reconcile validated registrations with official licenses once licenses finish hydrating:
+  // If any player is registered with status "validée", guarantee an active official House Game ID license exists.
   useEffect(() => {
-    const validatedRegs = registrations.filter((r) => r.status === "validée");
+    if (!licensesHydrated) return;
+
+    const validatedRegs = registrations.filter(
+      (r) => r && r.id && r.tournamentId && r.status === "validée" && !reconciledRegIdsRef.current.has(r.id)
+    );
     if (validatedRegs.length === 0) return;
 
     let hasNew = false;
@@ -355,6 +408,8 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     const updatedRegs = [...registrations];
 
     validatedRegs.forEach((reg) => {
+      reconciledRegIdsRef.current.add(reg.id);
+
       const match = currentLicenses.find((l) => {
         if (reg.licenseId && l.id === reg.licenseId) return true;
         if (l.playerId && reg.playerId && String(l.playerId).trim() === String(reg.playerId).trim()) return true;
@@ -401,6 +456,13 @@ export const EsportTab: React.FC<EsportTabProps> = ({
           regsModified = true;
           saveRegistrationCloud(updatedRegs[regIdx]);
         }
+      } else if (!reg.licenseId) {
+        const regIdx = updatedRegs.findIndex((r) => r.id === reg.id);
+        if (regIdx !== -1) {
+          updatedRegs[regIdx] = { ...updatedRegs[regIdx], licenseId: match.id };
+          regsModified = true;
+          saveRegistrationCloud(updatedRegs[regIdx]);
+        }
       }
     });
 
@@ -409,15 +471,14 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       saveEsportLicenses(currentLicenses);
       newLicsToSave.forEach((lic) => {
         saveLicenseCloud(lic);
-        broadcastEsportEvent("new-license", lic);
       });
-      if (regsModified) {
-        setRegistrations(updatedRegs);
-        saveEsportRegistrations(updatedRegs);
-        onUpdateRegistrationsRef.current?.(updatedRegs);
-      }
     }
-  }, [registrations, licenses]);
+    if (regsModified) {
+      setRegistrations(updatedRegs);
+      saveEsportRegistrations(updatedRegs);
+      onUpdateRegistrationsRef.current?.(updatedRegs);
+    }
+  }, [registrations, licenses, licensesHydrated]);
 
   // Filters for Tournaments
   const [searchQuery, setSearchQuery] = useState("");
@@ -600,6 +661,10 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     isStatusActive: boolean;
   } | null>(null);
 
+  // Certified Players Directory (A-Z search & letter filter)
+  const [certifiedSearchQuery, setCertifiedSearchQuery] = useState("");
+  const [certifiedLetterFilter, setCertifiedLetterFilter] = useState<string>("Tous");
+
   // Player Space Lookup State
   const [playerLookupTag, setPlayerLookupTag] = useState("");
   const [loggedPlayer, setLoggedPlayer] = useState<EsportPlayer | null>(null);
@@ -619,6 +684,18 @@ export const EsportTab: React.FC<EsportTabProps> = ({
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingBg, setIsUploadingBg] = useState(false);
 
+  // 3 Official Partner Logos Modal State
+  const [isPartnerLogosModalOpen, setIsPartnerLogosModalOpen] = useState(false);
+  const [modalPartnerLogos, setModalPartnerLogos] = useState<
+    [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo]
+  >(() => normalizePartnerLogos(bannerConfig.partnerLogos));
+  const [uploadingPartnerIdx, setUploadingPartnerIdx] = useState<number | null>(null);
+  const partnerFileRefs = [
+    useRef<HTMLInputElement>(null),
+    useRef<HTMLInputElement>(null),
+    useRef<HTMLInputElement>(null),
+  ];
+
   // Banner Modal temporary form state
   const [modalLogo, setModalLogo] = useState("");
   const [modalBg, setModalBg] = useState("");
@@ -626,6 +703,59 @@ export const EsportTab: React.FC<EsportTabProps> = ({
   const [modalSubtitle, setModalSubtitle] = useState("");
   const [modalBadge, setModalBadge] = useState("");
   const [modalDesc, setModalDesc] = useState("");
+
+  const openPartnerLogosModal = () => {
+    sfx.playClick();
+    setModalPartnerLogos(normalizePartnerLogos(bannerConfig.partnerLogos));
+    setIsPartnerLogosModalOpen(true);
+  };
+
+  const handleUploadPartnerLogo = async (
+    slotIdx: 0 | 1 | 2,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPartnerIdx(slotIdx);
+    try {
+      const dataUri = await compressLogoPreservingAlpha(file, 260);
+      setModalPartnerLogos((prev) => {
+        const next: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] = [
+          { ...prev[0] },
+          { ...prev[1] },
+          { ...prev[2] },
+        ];
+        next[slotIdx] = {
+          ...next[slotIdx],
+          logoUrl: dataUri,
+          name: next[slotIdx].name || file.name.replace(/\.[^.]+$/, ""),
+        };
+        return next;
+      });
+      showToast(`Logo Partenaire ${slotIdx + 1} importé ! Cliquez sur Enregistrer pour appliquer.`);
+    } catch (err) {
+      console.error("Partner logo upload error:", err);
+      showToast("Erreur lors de l'importation du logo partenaire.");
+    } finally {
+      setUploadingPartnerIdx(null);
+      if (partnerFileRefs[slotIdx]?.current) {
+        partnerFileRefs[slotIdx].current!.value = "";
+      }
+    }
+  };
+
+  const handleSavePartnerLogosModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: EsportBannerConfig = {
+      ...bannerConfig,
+      partnerLogos: normalizePartnerLogos(modalPartnerLogos),
+    };
+    setBannerConfig(updated);
+    await saveEsportBannerConfigCloud(updated);
+    setIsPartnerLogosModalOpen(false);
+    sfx.playSuccess();
+    showToast("Logos des 3 partenaires enregistrés sur toutes les cartes !");
+  };
 
   const openBannerCustomizer = () => {
     sfx.playClick();
@@ -646,7 +776,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       const dataUri = await compressLogoPreservingAlpha(file, 800);
       const updated: EsportBannerConfig = { ...bannerConfig, logoUrl: dataUri };
       setBannerConfig(updated);
-      saveEsportBannerConfig(updated);
+      await saveEsportBannerConfigCloud(updated);
       showToast("Logo HOUSE GAME ESPORT enregistré avec succès !");
     } catch (err) {
       console.error("Logo upload error:", err);
@@ -665,7 +795,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       const dataUri = await compressImage(file, 1600, 0.82);
       const updated: EsportBannerConfig = { ...bannerConfig, bgImageUrl: dataUri };
       setBannerConfig(updated);
-      saveEsportBannerConfig(updated);
+      await saveEsportBannerConfigCloud(updated);
       showToast("Image de fond de bannière mise à jour !");
     } catch (err) {
       console.error("Banner bg upload error:", err);
@@ -676,9 +806,10 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     }
   };
 
-  const handleSaveBannerModal = (e: React.FormEvent) => {
+  const handleSaveBannerModal = async (e: React.FormEvent) => {
     e.preventDefault();
     const updated: EsportBannerConfig = {
+      ...bannerConfig,
       logoUrl: modalLogo,
       bgImageUrl: modalBg,
       title: modalTitle,
@@ -687,15 +818,15 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       description: modalDesc,
     };
     setBannerConfig(updated);
-    saveEsportBannerConfig(updated);
+    await saveEsportBannerConfigCloud(updated);
     setIsBannerModalOpen(false);
     showToast("Bannière et logo enregistrés avec succès !");
   };
 
-  const handleResetBanner = () => {
-    const defaultConf = { ...DEFAULT_ESPORT_BANNER_CONFIG };
+  const handleResetBanner = async () => {
+    const defaultConf = { ...DEFAULT_ESPORT_BANNER_CONFIG, partnerLogos: DEFAULT_PARTNER_LOGOS };
     setBannerConfig(defaultConf);
-    saveEsportBannerConfig(defaultConf);
+    await saveEsportBannerConfigCloud(defaultConf);
     setModalLogo("");
     setModalBg("");
     setModalTitle(defaultConf.title || "");
@@ -738,6 +869,64 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     });
     return total > 0 ? `${total.toLocaleString("fr-FR")} FCFA` : "0 FCFA";
   }, [tournamentsList]);
+
+  // Alphabetical A-Z sorting for "Listes officielles des joueurs certifiés"
+  const getLicenseSortKey = (lic: EsportLicense) =>
+    (lic.gamerTag || lic.fullName || lic.id || "").trim();
+
+  const getNormalizedInitialLetter = (lic: EsportLicense) => {
+    const raw = getLicenseSortKey(lic)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toUpperCase();
+    const firstChar = raw.charAt(0);
+    return /^[A-Z]$/.test(firstChar) ? firstChar : "#";
+  };
+
+  const sortedLicenses = useMemo(() => {
+    return [...licenses].sort((a, b) => {
+      const cmp = getLicenseSortKey(a).localeCompare(getLicenseSortKey(b), "fr", {
+        sensitivity: "base",
+        numeric: true,
+      });
+      if (cmp !== 0) return cmp;
+      return (a.fullName || "").localeCompare(b.fullName || "", "fr", {
+        sensitivity: "base",
+      });
+    });
+  }, [licenses]);
+
+  const certifiedAvailableLetters = useMemo(() => {
+    const set = new Set<string>();
+    sortedLicenses.forEach((lic) => {
+      set.add(getNormalizedInitialLetter(lic));
+    });
+    return set;
+  }, [sortedLicenses]);
+
+  const filteredSortedLicenses = useMemo(() => {
+    const q = certifiedSearchQuery.trim().toLowerCase();
+    return sortedLicenses.filter((lic) => {
+      if (certifiedLetterFilter !== "Tous") {
+        if (getNormalizedInitialLetter(lic) !== certifiedLetterFilter) return false;
+      }
+      if (!q) return true;
+      const gamerTag = (lic.gamerTag || "").toLowerCase();
+      const fullName = (lic.fullName || "").toLowerCase();
+      const id = (lic.id || "").toLowerCase();
+      const playerId = (lic.playerId || "").toLowerCase();
+      const specs = Array.isArray(lic.gameSpecialties)
+        ? lic.gameSpecialties.join(" ").toLowerCase()
+        : "";
+      return (
+        gamerTag.includes(q) ||
+        fullName.includes(q) ||
+        id.includes(q) ||
+        playerId.includes(q) ||
+        specs.includes(q)
+      );
+    });
+  }, [sortedLicenses, certifiedSearchQuery, certifiedLetterFilter]);
 
   // ==================== ACTIONS ====================
 
@@ -2124,7 +2313,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 
                     {verificationResult.license && (
                       <div className="pt-4">
-                        <EsportDigitalLicenseCard license={verificationResult.license} showActions={false} />
+                        <EsportDigitalLicenseCard
+                          license={verificationResult.license}
+                          customLogoUrl={bannerConfig.logoUrl}
+                          partnerLogos={bannerConfig.partnerLogos}
+                          showActions={false}
+                        />
                       </div>
                     )}
                   </div>
@@ -2134,15 +2328,121 @@ export const EsportTab: React.FC<EsportTabProps> = ({
           </div>
 
           {/* Licenses Showcase Header */}
-          <div className="flex items-center justify-between border-b border-white/10 pb-4">
-            <div>
-              <h3 className="font-['Orbitron'] text-lg font-bold text-white">
-                CARTES OFFICIELLES DES JOUEURS CERTIFIÉS ({licenses.length})
-              </h3>
-              <p className="font-['Chakra_Petch'] text-xs text-slate-400">
-                Aperçu des licences numériques émises par la direction HOUSE GAME.
-              </p>
+          <div className="space-y-4 border-b border-white/10 pb-5">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div>
+                <h3 className="font-['Orbitron'] text-lg sm:text-xl font-bold text-white uppercase">
+                  Listes officielles des joueurs certifiés ({licenses.length})
+                </h3>
+                <p className="font-['Chakra_Petch'] text-xs text-slate-400">
+                  Annuaire officiel classé par ordre alphabétique (A–Z) des licences numériques HOUSE GAME ID.
+                  {(certifiedSearchQuery.trim() || certifiedLetterFilter !== "Tous") && (
+                    <span className="ml-2 text-emerald-400 font-bold">
+                      • {filteredSortedLicenses.length} résultat{filteredSortedLicenses.length > 1 ? "s" : ""}
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {hasAdminAccess && (
+                  <button
+                    type="button"
+                    onClick={openPartnerLogosModal}
+                    className="flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-3.5 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-emerald-300 transition active:scale-95"
+                  >
+                    <ImageIcon size={14} />
+                    <span>Logos Partenaires (3)</span>
+                  </button>
+                )}
+
+                {licenses.length > 0 && (
+                  <div className="relative w-full sm:w-72">
+                    <Search
+                      size={15}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                    />
+                    <input
+                      type="text"
+                      value={certifiedSearchQuery}
+                      onChange={(e) => setCertifiedSearchQuery(e.target.value)}
+                      placeholder="Rechercher un joueur (pseudo, nom, ID)..."
+                      className="w-full rounded-xl border border-white/15 bg-white/5 pl-9 pr-8 py-2.5 font-['Chakra_Petch'] text-xs sm:text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                    />
+                    {certifiedSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setCertifiedSearchQuery("")}
+                        aria-label="Effacer la recherche"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
+
+            {/* A-Z Quick Alphabet Filter Bar */}
+            {licenses.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfx.playClick();
+                    setCertifiedLetterFilter("Tous");
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-['JetBrains_Mono'] text-[11px] font-bold transition ${
+                    certifiedLetterFilter === "Tous"
+                      ? "bg-emerald-500 text-slate-950 shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                      : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white border border-white/10"
+                  }`}
+                >
+                  Tous ({licenses.length})
+                </button>
+                {"ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((letter) => {
+                  const hasItems = certifiedAvailableLetters.has(letter);
+                  const isActive = certifiedLetterFilter === letter;
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      disabled={!hasItems}
+                      onClick={() => {
+                        sfx.playClick();
+                        setCertifiedLetterFilter(isActive ? "Tous" : letter);
+                      }}
+                      className={`min-w-[28px] px-1.5 py-1 rounded-lg font-['JetBrains_Mono'] text-[11px] font-bold transition ${
+                        isActive
+                          ? "bg-emerald-500 text-slate-950 shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                          : hasItems
+                          ? "bg-white/5 text-slate-200 hover:bg-emerald-500/20 hover:text-emerald-300 border border-white/10"
+                          : "bg-transparent text-slate-600 opacity-40 cursor-not-allowed border border-transparent"
+                      }`}
+                    >
+                      {letter}
+                    </button>
+                  );
+                })}
+                {certifiedAvailableLetters.has("#") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfx.playClick();
+                      setCertifiedLetterFilter(certifiedLetterFilter === "#" ? "Tous" : "#");
+                    }}
+                    className={`min-w-[28px] px-1.5 py-1 rounded-lg font-['JetBrains_Mono'] text-[11px] font-bold transition ${
+                      certifiedLetterFilter === "#"
+                        ? "bg-emerald-500 text-slate-950 shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                        : "bg-white/5 text-slate-200 hover:bg-emerald-500/20 hover:text-emerald-300 border border-white/10"
+                    }`}
+                  >
+                    #
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Cards Grid */}
@@ -2158,13 +2458,36 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                 Les cartes de licence numérique officielle HOUSE GAME ID avec QR code seront générées automatiquement dès la validation des premières inscriptions de joueurs.
               </p>
             </div>
+          ) : filteredSortedLicenses.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-white/15 bg-[#0E121B] p-10 text-center space-y-3">
+              <Search size={28} className="text-slate-400" />
+              <h4 className="font-['Orbitron'] text-sm sm:text-base font-bold text-white">
+                Aucun joueur certifié trouvé
+              </h4>
+              <p className="max-w-md font-['Chakra_Petch'] text-xs text-slate-400">
+                Aucun joueur ne correspond à ce filtre ou à cette recherche dans la liste officielle.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setCertifiedSearchQuery("");
+                  setCertifiedLetterFilter("Tous");
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-xs font-['JetBrains_Mono'] font-bold text-emerald-300 hover:bg-emerald-500/30 transition"
+              >
+                Afficher toute la liste (A–Z)
+              </button>
+            </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
-              {licenses.map((lic) => (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 items-stretch">
+              {filteredSortedLicenses.map((lic) => (
                 <EsportDigitalLicenseCard
                   key={lic.id}
                   license={lic}
                   customLogoUrl={bannerConfig.logoUrl}
+                  partnerLogos={bannerConfig.partnerLogos}
+                  onManagePartners={hasAdminAccess ? openPartnerLogosModal : undefined}
+                  onEdit={hasAdminAccess ? () => handleOpenEditLicense(lic) : undefined}
                   onDelete={hasAdminAccess ? () => handleRequestDeleteLicense(lic) : undefined}
                   onVerifyClick={() => {
                     setVerificationQuery(lic.id);
@@ -2290,6 +2613,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                       )!
                     }
                     customLogoUrl={bannerConfig.logoUrl}
+                    partnerLogos={bannerConfig.partnerLogos}
                     onDelete={() => {
                       const lic = licenses.find(
                         (l) => l.playerId === loggedPlayer.id || (l.gamerTag || "").toLowerCase() === (loggedPlayer.gamerTag || "").toLowerCase()
@@ -2927,10 +3251,15 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 
           {/* Licenses Management Table */}
           <div className="rounded-3xl border border-white/10 bg-[#0E121B] p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
-              <h3 className="font-['Orbitron'] text-base font-bold text-white">
-                LICENCES NUMÉRIQUES ({licenses.length})
-              </h3>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-white/10 pb-4">
+              <div>
+                <h3 className="font-['Orbitron'] text-base font-bold text-white uppercase">
+                  Listes officielles des joueurs certifiés ({licenses.length})
+                </h3>
+                <p className="font-['Chakra_Petch'] text-xs text-slate-400">
+                  Classées par ordre alphabétique (A–Z)
+                </p>
+              </div>
             </div>
 
             {licenses.length === 0 ? (
@@ -2943,7 +3272,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                   <thead>
                     <tr className="border-b border-white/10 text-slate-400">
                       <th className="py-2.5 px-3">N° LICENCE</th>
-                      <th className="py-2.5 px-3">PSEUDO</th>
+                      <th className="py-2.5 px-3">PSEUDO (A–Z)</th>
                       <th className="py-2.5 px-3">NOM</th>
                       <th className="py-2.5 px-3">RANG</th>
                       <th className="py-2.5 px-3">EXPIRATION</th>
@@ -2952,7 +3281,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {licenses.map((lic) => (
+                    {sortedLicenses.map((lic) => (
                       <tr key={lic.id} className="hover:bg-white/[0.02]">
                         <td className="py-3 px-3 font-bold text-emerald-400 font-['Orbitron']">{lic.id}</td>
                         <td className="py-3 px-3 font-bold text-white">{lic.gamerTag || "—"}</td>
@@ -3856,7 +4185,18 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                   <span>Réinitialiser par défaut</span>
                 </button>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsBannerModalOpen(false);
+                      openPartnerLogosModal();
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl border border-[#3E9BFF]/40 bg-[#3E9BFF]/10 hover:bg-[#3E9BFF]/20 px-4 py-2 font-['JetBrains_Mono'] text-xs font-bold text-[#3E9BFF] transition"
+                  >
+                    <ImageIcon size={13} />
+                    <span>Gérer les 3 logos partenaires</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setIsBannerModalOpen(false)}
@@ -3872,6 +4212,174 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                     <span>Enregistrer la bannière</span>
                   </button>
                 </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL : LOGOS DES 3 PARTENAIRES SUR LES CARTES DE LICENCE                 */}
+      {/* ========================================================================= */}
+      {isPartnerLogosModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm overflow-y-auto"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsPartnerLogosModalOpen(false);
+          }}
+        >
+          <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-emerald-500/40 bg-[#0E131E] p-6 sm:p-7 shadow-2xl space-y-5 animate-fadeIn">
+            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
+                  <ImageIcon size={18} />
+                </div>
+                <div>
+                  <h3 className="font-['Orbitron'] text-sm sm:text-base font-bold text-white">
+                    LOGOS DES 3 PARTENAIRES SUR LES CARTES
+                  </h3>
+                  <p className="font-['Chakra_Petch'] text-xs text-slate-400">
+                    Ajoutez jusqu'à 3 logos de partenaires officiels. Ils s'affichent automatiquement sur toutes les cartes de licence et sur les exports PNG.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPartnerLogosModalOpen(false)}
+                className="rounded-xl p-1.5 text-slate-400 hover:bg-white/10 hover:text-white transition"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePartnerLogosModal} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                {([0, 1, 2] as const).map((idx) => {
+                  const slot = modalPartnerLogos[idx];
+                  return (
+                    <div
+                      key={idx}
+                      className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 space-y-3 flex flex-col justify-between"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-['Orbitron'] text-xs font-bold text-emerald-400">
+                          PARTENAIRE {idx + 1}
+                        </span>
+                        {slot.logoUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalPartnerLogos((prev) => {
+                                const next: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] = [
+                                  { ...prev[0] },
+                                  { ...prev[1] },
+                                  { ...prev[2] },
+                                ];
+                                next[idx] = { name: "", logoUrl: "" };
+                                return next;
+                              })
+                            }
+                            className="text-[10px] font-['JetBrains_Mono'] text-rose-400 hover:text-rose-300"
+                          >
+                            Retirer
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="h-20 rounded-xl border border-dashed border-white/15 bg-white/95 p-2 flex items-center justify-center overflow-hidden">
+                        {slot.logoUrl ? (
+                          <img
+                            src={slot.logoUrl}
+                            alt={slot.name || `Partenaire ${idx + 1}`}
+                            className="max-h-14 max-w-full object-contain"
+                          />
+                        ) : (
+                          <span className="font-['JetBrains_Mono'] text-[10px] text-slate-400 text-center">
+                            Aucun logo
+                          </span>
+                        )}
+                      </div>
+
+                      <input
+                        ref={partnerFileRefs[idx]}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleUploadPartnerLogo(idx, e)}
+                      />
+
+                      <button
+                        type="button"
+                        disabled={uploadingPartnerIdx === idx}
+                        onClick={() => partnerFileRefs[idx].current?.click()}
+                        className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 font-['JetBrains_Mono'] text-[11px] font-bold text-white transition active:scale-95 disabled:opacity-50"
+                      >
+                        <Upload size={12} />
+                        <span>
+                          {uploadingPartnerIdx === idx
+                            ? "Import..."
+                            : slot.logoUrl
+                            ? "Changer logo"
+                            : "Importer logo"}
+                        </span>
+                      </button>
+
+                      <div className="space-y-1.5 font-['JetBrains_Mono'] text-[11px]">
+                        <input
+                          type="text"
+                          value={slot.name}
+                          onChange={(e) =>
+                            setModalPartnerLogos((prev) => {
+                              const next: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] = [
+                                { ...prev[0] },
+                                { ...prev[1] },
+                                { ...prev[2] },
+                              ];
+                              next[idx] = { ...next[idx], name: e.target.value };
+                              return next;
+                            })
+                          }
+                          placeholder={`Nom partenaire ${idx + 1}`}
+                          className="w-full rounded-lg border border-white/10 bg-[#141824] px-2.5 py-1.5 text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                        />
+                        <input
+                          type="url"
+                          value={slot.logoUrl.startsWith("data:") ? "" : slot.logoUrl}
+                          onChange={(e) =>
+                            setModalPartnerLogos((prev) => {
+                              const next: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] = [
+                                { ...prev[0] },
+                                { ...prev[1] },
+                                { ...prev[2] },
+                              ];
+                              next[idx] = { ...next[idx], logoUrl: e.target.value };
+                              return next;
+                            })
+                          }
+                          placeholder="Ou URL image https://..."
+                          className="w-full rounded-lg border border-white/10 bg-[#141824] px-2.5 py-1.5 text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 border-t border-white/10 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setIsPartnerLogosModalOpen(false)}
+                  className="rounded-xl px-4 py-2 font-['JetBrains_Mono'] text-xs text-slate-400 hover:text-white transition"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-6 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_15px_rgba(16,185,129,0.4)] transition active:scale-95"
+                >
+                  <Check size={14} />
+                  <span>Enregistrer les 3 logos</span>
+                </button>
               </div>
             </form>
           </div>

@@ -39,11 +39,11 @@ export const Hero: React.FC<HeroProps> = ({
 
         {/* Hero Title with subtle cyber hover glitch */}
         <h1 className="font-['Orbitron'] text-2xl sm:text-4xl font-extrabold text-white leading-tight hover-glitch transition-all cursor-default">
-          Sélectionnez vos articles et passez commande directement
+          Boutique Gaming HOUSE GAME Cameroun : Consoles, Manettes & Jeux Vidéo
         </h1>
 
         <p className="font-['Chakra_Petch'] text-sm text-[#A0AEC0] max-w-2xl mx-auto leading-relaxed">
-          Consoles de jeux, accessoires d'origine, jeux vidéo, high-tech, packs de Noël et créations customisées exclusives par Vicky.
+          Vente de consoles PlayStation PS5, PS4, PS3, Xbox & Nintendo, manettes officielles, jeux vidéo, accessoires gaming et créations customisées à Yaoundé (Derrière Total Jouvence).
         </p>
 
         {/* Live Search Bar with gaming neon border focus */}

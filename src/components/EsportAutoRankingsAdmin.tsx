@@ -97,21 +97,24 @@ export const EsportAutoRankingsAdmin: React.FC<EsportAutoRankingsAdminProps> = (
   // Sync external tournament selection (e.g. clicking "Gérer classement" on a tournament card)
   useEffect(() => {
     if (propSelectedTournamentId && tournaments.some((t) => t.id === propSelectedTournamentId)) {
-      setSelectedTournamentId(propSelectedTournamentId);
+      setSelectedTournamentId((prev) => (prev === propSelectedTournamentId ? prev : propSelectedTournamentId));
       const t = tournaments.find((item) => item.id === propSelectedTournamentId);
       const cat = (t?.gameCategory || t?.game || "").trim();
-      if (cat && selectedCategory !== "Toutes" && cat.toLowerCase() !== selectedCategory.toLowerCase()) {
-        setSelectedCategory("Toutes");
+      if (cat) {
+        setSelectedCategory((prevCat) =>
+          prevCat !== "Toutes" && cat.toLowerCase() !== prevCat.toLowerCase() ? "Toutes" : prevCat
+        );
       }
     }
-  }, [propSelectedTournamentId, tournaments, selectedCategory]);
+  }, [propSelectedTournamentId, tournaments]);
 
   useEffect(() => {
     if (
       filteredTournaments.length > 0 &&
       (!selectedTournamentId || !filteredTournaments.some((t) => t.id === selectedTournamentId))
     ) {
-      setSelectedTournamentId(filteredTournaments[0].id);
+      const nextId = filteredTournaments[0].id;
+      setSelectedTournamentId((prev) => (prev === nextId ? prev : nextId));
     }
   }, [filteredTournaments, selectedTournamentId]);
 

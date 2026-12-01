@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { X, MessageCircle, ShoppingBag, Check, Copy, Shield, Truck, Share2, Pencil, Trash2 } from "lucide-react";
 import { Product, ShopInfo } from "../types";
 import { formatPrice, buildWhatsAppProductUrl } from "../services/storage";
+import { getProductSeoMetadata } from "../services/seoService";
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -28,9 +29,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   const whatsappUrl = buildWhatsAppProductUrl(shopInfo.whatsapp || shopInfo.phone, product, shopInfo.currency);
+  const productSeo = getProductSeoMetadata(product, shopInfo);
 
   const handleCopy = () => {
-    const text = `${product.name} - ${formatPrice(product.price, shopInfo.currency)} chez House Game (${shopInfo.phone})`;
+    const text = `${product.name} - ${formatPrice(product.price, shopInfo.currency)} chez House Game Yaoundé (${productSeo.canonicalUrl})`;
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -104,7 +106,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 {product.image ? (
                   <img
                     src={product.image}
-                    alt={product.name}
+                    alt={productSeo.altText}
+                    decoding="async"
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -163,16 +166,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               {/* Description */}
               <div className="mb-4">
                 <h4 className="mb-1 font-['JetBrains_Mono'] text-xs font-bold uppercase tracking-wider text-[#7C8798]">
-                  Description
+                  Description & Disponibilité Yaoundé
                 </h4>
                 <p className="text-sm leading-relaxed text-[#D6DCE6] whitespace-pre-line">
-                  {product.description || "Article gaming haute qualité certifié House Game."}
+                  {productSeo.detailedSeoCopy}
                 </p>
               </div>
 
               {/* Specs list if any */}
               {product.specs && product.specs.length > 0 && (
-                <div className="mb-5">
+                <div className="mb-4">
                   <h4 className="mb-1.5 font-['JetBrains_Mono'] text-xs font-bold uppercase tracking-wider text-[#7C8798]">
                     Caractéristiques
                   </h4>
@@ -185,6 +188,18 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </ul>
                 </div>
               )}
+
+              {/* Local SEO Keyword Tags */}
+              <div className="mb-5 flex flex-wrap gap-1.5">
+                {productSeo.keywords.slice(0, 5).map((kw) => (
+                  <span
+                    key={kw}
+                    className="rounded border border-white/10 bg-white/[0.03] px-2 py-0.5 font-['JetBrains_Mono'] text-[10px] text-[#7C8798]"
+                  >
+                    {kw}
+                  </span>
+                ))}
+              </div>
 
               {/* Quantity and Order Actions */}
               <div className="mt-auto space-y-3 pt-3 border-t border-white/10">

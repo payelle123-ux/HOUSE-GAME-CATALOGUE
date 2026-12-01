@@ -50,6 +50,72 @@ const ACTIVITIES_BANNER_KEY = "hg_activities_banner_v3";
 const VENUE_PHOTOS_KEY = "hg_venue_photos_v3";
 const TEAM_MEMBERS_KEY = "hg_team_members_v3";
 
+const NON_ESSENTIAL_EVICTION_KEYS = [
+  "hg_products_v2",
+  "hg_esport_logs_v3",
+  "hg_esport_rankings_v3",
+  "hg_ai_conversations_v1",
+  "hg_ai_campaigns_v1",
+  "hg_hgevents_v3",
+];
+
+function safeSetLocalStorage(key: string, value: unknown, label: string): boolean {
+  if (typeof localStorage === "undefined") return false;
+  let serialized = "";
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    return false;
+  }
+
+  try {
+    localStorage.setItem(key, serialized);
+    return true;
+  } catch (err) {
+    const isQuota =
+      err instanceof DOMException &&
+      (err.name === "QuotaExceededError" ||
+        err.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+        err.code === 22 ||
+        err.code === 1014);
+
+    if (isQuota) {
+      // Attempt to reclaim space from non-essential or legacy cache keys and retry once
+      for (const evictKey of NON_ESSENTIAL_EVICTION_KEYS) {
+        if (evictKey === key) continue;
+        try {
+          if (localStorage.getItem(evictKey) !== null) {
+            localStorage.removeItem(evictKey);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      try {
+        localStorage.setItem(key, serialized);
+        return true;
+      } catch {
+        // Remove stale entry for this key so outdated local cache is not served
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          // ignore
+        }
+        console.warn(
+          `[HouseGame Storage] Quota localStorage atteint pour ${label} (${Math.round(
+            serialized.length / 1024
+          )} Ko) — données conservées en mémoire et dans Firestore.`
+        );
+        return false;
+      }
+    }
+
+    console.warn(`Storage ${label} notice:`, err);
+    return false;
+  }
+}
+
 export function loadProducts(): Product[] {
   try {
     const raw = localStorage.getItem(PRODUCTS_KEY);
@@ -69,13 +135,7 @@ export function loadProducts(): Product[] {
 }
 
 export function saveProducts(products: Product[]): boolean {
-  try {
-    localStorage.setItem(PRODUCTS_KEY, JSON.stringify(products));
-    return true;
-  } catch (err) {
-    console.error("Storage saveProducts error:", err);
-    return false;
-  }
+  return safeSetLocalStorage(PRODUCTS_KEY, products, "saveProducts");
 }
 
 export function loadShopInfo(): ShopInfo {
@@ -116,13 +176,7 @@ export function loadShopInfo(): ShopInfo {
 }
 
 export function saveShopInfo(info: ShopInfo): boolean {
-  try {
-    localStorage.setItem(INFO_KEY, JSON.stringify(info));
-    return true;
-  } catch (err) {
-    console.error("Storage saveShopInfo error:", err);
-    return false;
-  }
+  return safeSetLocalStorage(INFO_KEY, info, "saveShopInfo");
 }
 
 export function loadCart(): CartItem[] {
@@ -137,12 +191,7 @@ export function loadCart(): CartItem[] {
 }
 
 export function saveCart(cart: CartItem[]): boolean {
-  try {
-    localStorage.setItem(CART_KEY, JSON.stringify(cart));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(CART_KEY, cart, "saveCart");
 }
 
 // Repair Services Storage
@@ -161,12 +210,7 @@ export function loadRepairServices(): RepairService[] {
 }
 
 export function saveRepairServices(services: RepairService[]): boolean {
-  try {
-    localStorage.setItem(REPAIRS_KEY, JSON.stringify(services));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(REPAIRS_KEY, services, "saveRepairServices");
 }
 
 // Events Storage
@@ -185,12 +229,7 @@ export function loadEvents(): GamingEvent[] {
 }
 
 export function saveEvents(events: GamingEvent[]): boolean {
-  try {
-    localStorage.setItem(EVENTS_KEY, JSON.stringify(events));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(EVENTS_KEY, events, "saveEvents");
 }
 
 // Tournaments Storage
@@ -209,12 +248,7 @@ export function loadTournaments(): Tournament[] {
 }
 
 export function saveTournaments(tournaments: Tournament[]): boolean {
-  try {
-    localStorage.setItem(TOURNAMENTS_KEY, JSON.stringify(tournaments));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(TOURNAMENTS_KEY, tournaments, "saveTournaments");
 }
 
 // Custom Tabs Storage
@@ -230,12 +264,7 @@ export function loadCustomTabs(): CustomTab[] {
 }
 
 export function saveCustomTabs(tabs: CustomTab[]): boolean {
-  try {
-    localStorage.setItem(CUSTOM_TABS_KEY, JSON.stringify(tabs));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(CUSTOM_TABS_KEY, tabs, "saveCustomTabs");
 }
 
 // Home Content Storage
@@ -269,12 +298,7 @@ export function loadHomeContent(): HomeContent {
 }
 
 export function saveHomeContent(content: HomeContent): boolean {
-  try {
-    localStorage.setItem(HOME_CONTENT_KEY, JSON.stringify(content));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(HOME_CONTENT_KEY, content, "saveHomeContent");
 }
 
 // Dedicated HG Event Items Storage
@@ -293,12 +317,7 @@ export function loadHgEvents(): HgEventItem[] {
 }
 
 export function saveHgEvents(events: HgEventItem[]): boolean {
-  try {
-    localStorage.setItem(HG_EVENTS_KEY, JSON.stringify(events));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(HG_EVENTS_KEY, events, "saveHgEvents");
 }
 
 // Ticker Items Storage
@@ -317,12 +336,7 @@ export function loadTickerItems(): TickerItem[] {
 }
 
 export function saveTickerItems(items: TickerItem[]): boolean {
-  try {
-    localStorage.setItem(TICKER_KEY, JSON.stringify(items));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(TICKER_KEY, items, "saveTickerItems");
 }
 
 // Campus Modules & Info Storage
@@ -341,12 +355,7 @@ export function loadCampusModules(): CampusModule[] {
 }
 
 export function saveCampusModules(modules: CampusModule[]): boolean {
-  try {
-    localStorage.setItem(CAMPUS_MODULES_KEY, JSON.stringify(modules));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(CAMPUS_MODULES_KEY, modules, "saveCampusModules");
 }
 
 export function loadCampusInfo(): CampusInfo {
@@ -364,12 +373,7 @@ export function loadCampusInfo(): CampusInfo {
 }
 
 export function saveCampusInfo(info: CampusInfo): boolean {
-  try {
-    localStorage.setItem(CAMPUS_INFO_KEY, JSON.stringify(info));
-    return true;
-  } catch (err) {
-    return false;
-  }
+  return safeSetLocalStorage(CAMPUS_INFO_KEY, info, "saveCampusInfo");
 }
 
 
@@ -538,13 +542,7 @@ export function loadActivities(): ActivityItem[] {
 }
 
 export function saveActivities(activities: ActivityItem[]): boolean {
-  try {
-    localStorage.setItem(ACTIVITIES_KEY, JSON.stringify(activities));
-    return true;
-  } catch (err) {
-    console.error("Storage saveActivities error:", err);
-    return false;
-  }
+  return safeSetLocalStorage(ACTIVITIES_KEY, activities, "saveActivities");
 }
 
 export function loadActivitiesBanner(): ActivitiesBannerInfo {
@@ -566,13 +564,7 @@ export function loadActivitiesBanner(): ActivitiesBannerInfo {
 }
 
 export function saveActivitiesBanner(banner: ActivitiesBannerInfo): boolean {
-  try {
-    localStorage.setItem(ACTIVITIES_BANNER_KEY, JSON.stringify(banner));
-    return true;
-  } catch (err) {
-    console.error("Storage saveActivitiesBanner error:", err);
-    return false;
-  }
+  return safeSetLocalStorage(ACTIVITIES_BANNER_KEY, banner, "saveActivitiesBanner");
 }
 
 export function loadVenuePhotos(): VenuePhoto[] {
@@ -587,13 +579,7 @@ export function loadVenuePhotos(): VenuePhoto[] {
 }
 
 export function saveVenuePhotos(photos: VenuePhoto[]): boolean {
-  try {
-    localStorage.setItem(VENUE_PHOTOS_KEY, JSON.stringify(photos));
-    return true;
-  } catch (err) {
-    console.error("Storage saveVenuePhotos error:", err);
-    return false;
-  }
+  return safeSetLocalStorage(VENUE_PHOTOS_KEY, photos, "saveVenuePhotos");
 }
 
 export function loadTeamMembers(): TeamMember[] {
@@ -608,13 +594,7 @@ export function loadTeamMembers(): TeamMember[] {
 }
 
 export function saveTeamMembers(members: TeamMember[]): boolean {
-  try {
-    localStorage.setItem(TEAM_MEMBERS_KEY, JSON.stringify(members));
-    return true;
-  } catch (err) {
-    console.error("Storage saveTeamMembers error:", err);
-    return false;
-  }
+  return safeSetLocalStorage(TEAM_MEMBERS_KEY, members, "saveTeamMembers");
 }
 
 
