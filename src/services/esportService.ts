@@ -18,7 +18,6 @@ import {
   getDoc,
   setDoc,
   deleteDoc,
-  onSnapshot,
   getDocs,
   query,
   limit,
@@ -1041,16 +1040,33 @@ export function subscribeToEsportRegistrations(
   onUpdate: (regs: EsportRegistration[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
+  const cached = firestoreCache.get<EsportRegistration[]>(
+    "registrations",
+    REGISTRATIONS_KEY,
+    DEFAULT_TTLS.REGISTRATIONS
+  );
+  const initial = cached?.data || loadEsportRegistrations();
+
   return registrationsMultiplexer.subscribe(
     onUpdate,
     (emit) => {
-      const colRef = collection(db, COLL_REGISTRATIONS);
-      const q = query(colRef, limit(200));
+      let cancelled = false;
 
-      return onSnapshot(
-        q,
-        (snapshot) => {
-          try {
+      const fetchRegistrations = (force: boolean) => {
+        if (cancelled || firestoreCache.isQuotaCoolingDown()) return;
+        const currentCache = firestoreCache.get<EsportRegistration[]>(
+          "registrations",
+          REGISTRATIONS_KEY,
+          DEFAULT_TTLS.REGISTRATIONS
+        );
+        if (!force && currentCache?.isFresh) return;
+
+        firestoreCache
+          .dedupe("fetch_registrations", async () => {
+            const colRef = collection(db, COLL_REGISTRATIONS);
+            const q = query(colRef, limit(200));
+            const snapshot = await getDocs(q);
+
             const cloudItems: EsportRegistration[] = [];
             snapshot.forEach((d) => {
               const data = d.data() as EsportRegistration;
@@ -1074,27 +1090,43 @@ export function subscribeToEsportRegistrations(
 
             const merged = Array.from(map.values());
             merged.sort((a, b) => (b.registeredAt || 0) - (a.registeredAt || 0));
-
+            return merged;
+          })
+          .then((merged) => {
+            if (cancelled) return;
             saveEsportRegistrations(merged);
             firestoreCache.set("registrations", merged, DEFAULT_TTLS.REGISTRATIONS, REGISTRATIONS_KEY);
             emit(merged);
-          } catch (err) {
-            console.warn("Error processing registrations snapshot:", err);
-            const cached = loadEsportRegistrations();
-            emit(cached);
-            if (onError) onError(err);
-          }
-        },
-        (err) => {
-          firestoreCache.isQuotaError(err, "read");
-          console.warn("Firestore registrations notice (using local cache):", err);
-          const cached = loadEsportRegistrations();
-          emit(cached);
-          if (onError) onError(err);
+          })
+          .catch((err) => {
+            firestoreCache.isQuotaError(err, "read");
+            console.warn("Firestore registrations notice (using local cache):", err);
+            if (!cancelled) {
+              emit(loadEsportRegistrations());
+              if (onError) onError(err);
+            }
+          });
+      };
+
+      fetchRegistrations(false);
+
+      const refreshTimer =
+        typeof window !== "undefined"
+          ? window.setInterval(() => {
+              if (document.visibilityState === "visible") {
+                fetchRegistrations(true);
+              }
+            }, DEFAULT_TTLS.REGISTRATIONS)
+          : undefined;
+
+      return () => {
+        cancelled = true;
+        if (refreshTimer !== undefined) {
+          window.clearInterval(refreshTimer);
         }
-      );
+      };
     },
-    loadEsportRegistrations()
+    initial
   );
 }
 
@@ -1270,16 +1302,33 @@ export function subscribeToCompetitionRankings(
   onUpdate: (rankings: CompetitionRanking[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
+  const cached = firestoreCache.get<CompetitionRanking[]>(
+    "competition_rankings",
+    COMPETITION_RANKINGS_KEY,
+    DEFAULT_TTLS.RANKINGS
+  );
+  const initial = cached?.data || loadCompetitionRankings();
+
   return rankingsMultiplexer.subscribe(
     onUpdate,
     (emit) => {
-      const colRef = collection(db, COLL_RANKINGS);
-      const q = query(colRef, limit(100));
+      let cancelled = false;
 
-      return onSnapshot(
-        q,
-        (snapshot) => {
-          try {
+      const fetchRankings = (force: boolean) => {
+        if (cancelled || firestoreCache.isQuotaCoolingDown()) return;
+        const currentCache = firestoreCache.get<CompetitionRanking[]>(
+          "competition_rankings",
+          COMPETITION_RANKINGS_KEY,
+          DEFAULT_TTLS.RANKINGS
+        );
+        if (!force && currentCache?.isFresh) return;
+
+        firestoreCache
+          .dedupe("fetch_competition_rankings", async () => {
+            const colRef = collection(db, COLL_RANKINGS);
+            const q = query(colRef, limit(100));
+            const snapshot = await getDocs(q);
+
             const cloudItems: CompetitionRanking[] = [];
             snapshot.forEach((d) => {
               if (d.id === "global") return;
@@ -1315,25 +1364,48 @@ export function subscribeToCompetitionRankings(
 
             const merged = Array.from(map.values());
             merged.sort((a, b) => (b.publishedAt || b.updatedAt) - (a.publishedAt || a.updatedAt));
-
+            return merged;
+          })
+          .then((merged) => {
+            if (cancelled) return;
             saveCompetitionRankings(merged);
-            firestoreCache.set("competition_rankings", merged, DEFAULT_TTLS.RANKINGS, COMPETITION_RANKINGS_KEY);
+            firestoreCache.set(
+              "competition_rankings",
+              merged,
+              DEFAULT_TTLS.RANKINGS,
+              COMPETITION_RANKINGS_KEY
+            );
             emit(merged);
-          } catch (err) {
-            console.warn("Error processing rankings snapshot:", err);
-            emit(loadCompetitionRankings());
-            if (onError) onError(err);
-          }
-        },
-        (err) => {
-          firestoreCache.isQuotaError(err, "read");
-          console.warn("Rankings listener notice (using local cache):", err);
-          emit(loadCompetitionRankings());
-          if (onError) onError(err);
+          })
+          .catch((err) => {
+            firestoreCache.isQuotaError(err, "read");
+            console.warn("Rankings fetch notice (using local cache):", err);
+            if (!cancelled) {
+              emit(loadCompetitionRankings());
+              if (onError) onError(err);
+            }
+          });
+      };
+
+      fetchRankings(false);
+
+      const refreshTimer =
+        typeof window !== "undefined"
+          ? window.setInterval(() => {
+              if (document.visibilityState === "visible") {
+                fetchRankings(true);
+              }
+            }, DEFAULT_TTLS.RANKINGS)
+          : undefined;
+
+      return () => {
+        cancelled = true;
+        if (refreshTimer !== undefined) {
+          window.clearInterval(refreshTimer);
         }
-      );
+      };
     },
-    loadCompetitionRankings()
+    initial
   );
 }
 

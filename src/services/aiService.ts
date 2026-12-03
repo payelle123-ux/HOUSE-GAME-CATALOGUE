@@ -1,9 +1,12 @@
 import {
   collection,
   doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
   setDoc,
   deleteDoc,
-  onSnapshot,
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { handleFirestoreError, OperationType } from "./firebaseService";
@@ -154,27 +157,37 @@ export function subscribeToAiConfig(
   onUpdate: (config: AiConfig) => void,
   onError?: (err: unknown) => void
 ) {
-  const initial = loadCachedAiValue<AiConfig>("ai_config", AI_CONFIG_KEY, DEFAULT_AI_CONFIG);
+  const cached = firestoreCache.get<AiConfig>("ai_config", AI_CONFIG_KEY, AI_CACHE_TTL);
+  const initial = cached?.data ?? DEFAULT_AI_CONFIG;
   return aiConfigSub.subscribe(
     onUpdate,
     (emit) => {
-      const ref = doc(db, "ai_config", "main");
-      return onSnapshot(
-        ref,
-        (snap) => {
-          const next: AiConfig = snap.exists()
-            ? { ...DEFAULT_AI_CONFIG, ...(snap.data() as Partial<AiConfig>), id: "main" }
-            : DEFAULT_AI_CONFIG;
-          firestoreCache.set("ai_config", next, AI_CACHE_TTL, AI_CONFIG_KEY);
-          emit(next);
-        },
-        (err) => {
-          firestoreCache.isQuotaError(err, "read");
-          console.warn("ai_config snapshot err:", err);
-          emit(loadCachedAiValue<AiConfig>("ai_config", AI_CONFIG_KEY, DEFAULT_AI_CONFIG));
-          onError?.(err);
-        }
-      );
+      let cancelled = false;
+      if (!cached?.isFresh && !firestoreCache.isQuotaCoolingDown()) {
+        firestoreCache
+          .dedupe("fetch_ai_config", async () => {
+            const snap = await getDoc(doc(db, "ai_config", "main"));
+            return snap.exists()
+              ? { ...DEFAULT_AI_CONFIG, ...(snap.data() as Partial<AiConfig>), id: "main" }
+              : DEFAULT_AI_CONFIG;
+          })
+          .then((next) => {
+            if (cancelled) return;
+            firestoreCache.set("ai_config", next, AI_CACHE_TTL, AI_CONFIG_KEY);
+            emit(next);
+          })
+          .catch((err) => {
+            firestoreCache.isQuotaError(err, "read");
+            handleFirestoreError(err, OperationType.GET, "ai_config/main");
+            if (!cancelled) {
+              emit(loadCachedAiValue<AiConfig>("ai_config", AI_CONFIG_KEY, DEFAULT_AI_CONFIG));
+              onError?.(err);
+            }
+          });
+      }
+      return () => {
+        cancelled = true;
+      };
     },
     initial
   );
@@ -214,26 +227,38 @@ export function subscribeToAiKnowledge(
   onUpdate: (items: AiKnowledgeItem[]) => void,
   onError?: (err: unknown) => void
 ) {
-  const initial = loadCachedAiValue<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, []);
+  const cached = firestoreCache.get<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, AI_CACHE_TTL);
+  const initial = cached?.data ?? [];
   return aiKnowledgeSub.subscribe(
     onUpdate,
-    (emit) =>
-      onSnapshot(
-        collection(db, "ai_knowledge"),
-        (snap) => {
-          const items = snap.docs
-            .map((d) => ({ ...(d.data() as AiKnowledgeItem), id: d.id }))
-            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-          firestoreCache.set("ai_knowledge", items, AI_CACHE_TTL, AI_KNOWLEDGE_KEY);
-          emit(items);
-        },
-        (err) => {
-          firestoreCache.isQuotaError(err, "read");
-          console.warn("ai_knowledge snapshot err:", err);
-          emit(loadCachedAiValue<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, []));
-          onError?.(err);
-        }
-      ),
+    (emit) => {
+      let cancelled = false;
+      if (!cached?.isFresh && !firestoreCache.isQuotaCoolingDown()) {
+        firestoreCache
+          .dedupe("fetch_ai_knowledge", async () => {
+            const snap = await getDocs(query(collection(db, "ai_knowledge"), limit(200)));
+            return snap.docs
+              .map((d) => ({ ...(d.data() as AiKnowledgeItem), id: d.id }))
+              .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          })
+          .then((items) => {
+            if (cancelled) return;
+            firestoreCache.set("ai_knowledge", items, AI_CACHE_TTL, AI_KNOWLEDGE_KEY);
+            emit(items);
+          })
+          .catch((err) => {
+            firestoreCache.isQuotaError(err, "read");
+            handleFirestoreError(err, OperationType.LIST, "ai_knowledge");
+            if (!cancelled) {
+              emit(loadCachedAiValue<AiKnowledgeItem[]>("ai_knowledge", AI_KNOWLEDGE_KEY, []));
+              onError?.(err);
+            }
+          });
+      }
+      return () => {
+        cancelled = true;
+      };
+    },
     initial
   );
 }
@@ -300,26 +325,42 @@ export function subscribeToAiConversations(
   onUpdate: (conversations: AiConversation[]) => void,
   onError?: (err: unknown) => void
 ) {
-  const initial = loadCachedAiValue<AiConversation[]>("ai_conversations", AI_CONVERSATIONS_KEY, []);
+  const cached = firestoreCache.get<AiConversation[]>(
+    "ai_conversations",
+    AI_CONVERSATIONS_KEY,
+    AI_CACHE_TTL
+  );
+  const initial = cached?.data ?? [];
   return aiConversationsSub.subscribe(
     onUpdate,
-    (emit) =>
-      onSnapshot(
-        collection(db, "ai_conversations"),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => ({ ...(d.data() as AiConversation), id: d.id }))
-            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-          firestoreCache.set("ai_conversations", list, AI_CACHE_TTL, AI_CONVERSATIONS_KEY);
-          emit(list);
-        },
-        (err) => {
-          firestoreCache.isQuotaError(err, "read");
-          console.warn("ai_conversations snapshot err:", err);
-          emit(loadCachedAiValue<AiConversation[]>("ai_conversations", AI_CONVERSATIONS_KEY, []));
-          onError?.(err);
-        }
-      ),
+    (emit) => {
+      let cancelled = false;
+      if (!cached?.isFresh && !firestoreCache.isQuotaCoolingDown()) {
+        firestoreCache
+          .dedupe("fetch_ai_conversations", async () => {
+            const snap = await getDocs(query(collection(db, "ai_conversations"), limit(100)));
+            return snap.docs
+              .map((d) => ({ ...(d.data() as AiConversation), id: d.id }))
+              .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          })
+          .then((list) => {
+            if (cancelled) return;
+            firestoreCache.set("ai_conversations", list, AI_CACHE_TTL, AI_CONVERSATIONS_KEY);
+            emit(list);
+          })
+          .catch((err) => {
+            firestoreCache.isQuotaError(err, "read");
+            handleFirestoreError(err, OperationType.LIST, "ai_conversations");
+            if (!cancelled) {
+              emit(loadCachedAiValue<AiConversation[]>("ai_conversations", AI_CONVERSATIONS_KEY, []));
+              onError?.(err);
+            }
+          });
+      }
+      return () => {
+        cancelled = true;
+      };
+    },
     initial
   );
 }
@@ -404,26 +445,48 @@ export function subscribeToAiCampaigns(
   onUpdate: (campaigns: AiMarketingCampaign[]) => void,
   onError?: (err: unknown) => void
 ) {
-  const initial = loadCachedAiValue<AiMarketingCampaign[]>("ai_marketing_campaigns", AI_CAMPAIGNS_KEY, []);
+  const cached = firestoreCache.get<AiMarketingCampaign[]>(
+    "ai_marketing_campaigns",
+    AI_CAMPAIGNS_KEY,
+    AI_CACHE_TTL
+  );
+  const initial = cached?.data ?? [];
   return aiCampaignsSub.subscribe(
     onUpdate,
-    (emit) =>
-      onSnapshot(
-        collection(db, "ai_marketing_campaigns"),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => ({ ...(d.data() as AiMarketingCampaign), id: d.id }))
-            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-          firestoreCache.set("ai_marketing_campaigns", list, AI_CACHE_TTL, AI_CAMPAIGNS_KEY);
-          emit(list);
-        },
-        (err) => {
-          firestoreCache.isQuotaError(err, "read");
-          console.warn("ai_marketing_campaigns snapshot err:", err);
-          emit(loadCachedAiValue<AiMarketingCampaign[]>("ai_marketing_campaigns", AI_CAMPAIGNS_KEY, []));
-          onError?.(err);
-        }
-      ),
+    (emit) => {
+      let cancelled = false;
+      if (!cached?.isFresh && !firestoreCache.isQuotaCoolingDown()) {
+        firestoreCache
+          .dedupe("fetch_ai_marketing_campaigns", async () => {
+            const snap = await getDocs(query(collection(db, "ai_marketing_campaigns"), limit(100)));
+            return snap.docs
+              .map((d) => ({ ...(d.data() as AiMarketingCampaign), id: d.id }))
+              .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          })
+          .then((list) => {
+            if (cancelled) return;
+            firestoreCache.set("ai_marketing_campaigns", list, AI_CACHE_TTL, AI_CAMPAIGNS_KEY);
+            emit(list);
+          })
+          .catch((err) => {
+            firestoreCache.isQuotaError(err, "read");
+            handleFirestoreError(err, OperationType.LIST, "ai_marketing_campaigns");
+            if (!cancelled) {
+              emit(
+                loadCachedAiValue<AiMarketingCampaign[]>(
+                  "ai_marketing_campaigns",
+                  AI_CAMPAIGNS_KEY,
+                  []
+                )
+              );
+              onError?.(err);
+            }
+          });
+      }
+      return () => {
+        cancelled = true;
+      };
+    },
     initial
   );
 }
@@ -500,26 +563,38 @@ export function subscribeToAiRoles(
   onUpdate: (roles: AiAdminRoleAssignment[]) => void,
   onError?: (err: unknown) => void
 ) {
-  const initial = loadCachedAiValue<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, []);
+  const cached = firestoreCache.get<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, AI_CACHE_TTL);
+  const initial = cached?.data ?? [];
   return aiRolesSub.subscribe(
     onUpdate,
-    (emit) =>
-      onSnapshot(
-        collection(db, "ai_roles"),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => ({ ...(d.data() as AiAdminRoleAssignment), id: d.id }))
-            .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-          firestoreCache.set("ai_roles", list, AI_CACHE_TTL, AI_ROLES_KEY);
-          emit(list);
-        },
-        (err) => {
-          firestoreCache.isQuotaError(err, "read");
-          console.warn("ai_roles snapshot err:", err);
-          emit(loadCachedAiValue<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, []));
-          onError?.(err);
-        }
-      ),
+    (emit) => {
+      let cancelled = false;
+      if (!cached?.isFresh && !firestoreCache.isQuotaCoolingDown()) {
+        firestoreCache
+          .dedupe("fetch_ai_roles", async () => {
+            const snap = await getDocs(query(collection(db, "ai_roles"), limit(100)));
+            return snap.docs
+              .map((d) => ({ ...(d.data() as AiAdminRoleAssignment), id: d.id }))
+              .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+          })
+          .then((list) => {
+            if (cancelled) return;
+            firestoreCache.set("ai_roles", list, AI_CACHE_TTL, AI_ROLES_KEY);
+            emit(list);
+          })
+          .catch((err) => {
+            firestoreCache.isQuotaError(err, "read");
+            handleFirestoreError(err, OperationType.LIST, "ai_roles");
+            if (!cancelled) {
+              emit(loadCachedAiValue<AiAdminRoleAssignment[]>("ai_roles", AI_ROLES_KEY, []));
+              onError?.(err);
+            }
+          });
+      }
+      return () => {
+        cancelled = true;
+      };
+    },
     initial
   );
 }
@@ -628,7 +703,7 @@ export async function sendChatToAi(params: {
   currentTab: NavTabId;
 }): Promise<AiChatApiResponse> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 32000);
+  const timeoutId = setTimeout(() => controller.abort(), 45000);
   try {
     const res = await fetch("/api/ai/chat", {
       method: "POST",
@@ -662,7 +737,7 @@ export async function generateMarketingCampaignAi(params: {
   linkedEntityLabel: string;
 }> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 32000);
+  const timeoutId = setTimeout(() => controller.abort(), 45000);
   try {
     const res = await fetch("/api/ai/marketing/generate", {
       method: "POST",

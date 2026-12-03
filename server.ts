@@ -3,10 +3,11 @@ import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { initializeApp as initializeFirebaseApp, getApps as getFirebaseApps } from "firebase/app";
 import {
+  initializeFirestore as initializeClientFirestore,
   getFirestore as getClientFirestore,
   collection as fsCollection,
   doc as fsDoc,
@@ -64,10 +65,19 @@ function getServerFirestore(): Firestore | null {
   if (!firebaseConfig?.projectId || !firebaseConfig?.apiKey) return null;
   try {
     const fbApp = getFirebaseApps().length === 0 ? initializeFirebaseApp(firebaseConfig) : getFirebaseApps()[0];
-    serverDb =
+    const databaseId =
       firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== "(default)"
-        ? getClientFirestore(fbApp, firebaseConfig.firestoreDatabaseId)
-        : getClientFirestore(fbApp);
+        ? firebaseConfig.firestoreDatabaseId
+        : undefined;
+    try {
+      serverDb = initializeClientFirestore(
+        fbApp,
+        { experimentalForceLongPolling: true },
+        databaseId
+      );
+    } catch {
+      serverDb = databaseId ? getClientFirestore(fbApp, databaseId) : getClientFirestore(fbApp);
+    }
     return serverDb;
   } catch (err) {
     console.warn("[HOUSE GAME AI] Impossible d'initialiser Firestore SDK :", err);
@@ -163,8 +173,8 @@ interface KnowledgeSnapshot {
   contextText: string;
 }
 
-const KNOWLEDGE_CACHE_TTL_MS = 60_000;
-const KNOWLEDGE_STALE_TTL_MS = 300_000;
+const KNOWLEDGE_CACHE_TTL_MS = 5 * 60_000;
+const KNOWLEDGE_STALE_TTL_MS = 30 * 60_000;
 let cachedKnowledge: KnowledgeSnapshot | null = null;
 let knowledgeRefreshInFlight: Promise<KnowledgeSnapshot> | null = null;
 
@@ -520,6 +530,14 @@ function classifyGeminiError(err: any): { status: number; code: string; message:
       retryable: true,
     };
   }
+  if (rawStatus === 503 || lower.includes("unavailable") || lower.includes("high demand")) {
+    return {
+      status: 503,
+      code: "SERVICE_UNAVAILABLE",
+      message: "Le service IA connaît un pic de trafic temporaire. Réessayez dans un instant.",
+      retryable: true,
+    };
+  }
   return {
     status: 502,
     code: "GEMINI_UPSTREAM_ERROR",
@@ -534,7 +552,7 @@ async function generateChatWithRetry(params: {
 }) {
   if (!ai) throw new Error("Gemini client not initialized");
 
-  const runModel = async (modelName: string, useLowThinking: boolean) => {
+  const runModel = async (modelName: string) => {
     const config: Record<string, any> = {
       systemInstruction: params.systemInstruction,
       responseMimeType: "application/json",
@@ -562,9 +580,6 @@ async function generateChatWithRetry(params: {
         required: ["reply", "suggestedTab", "unanswered", "needsWhatsappHandoff"],
       },
     };
-    if (useLowThinking) {
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-    }
 
     return ai.models.generateContent({
       model: modelName,
@@ -573,20 +588,32 @@ async function generateChatWithRetry(params: {
     });
   };
 
-  try {
-    return await runModel("gemini-4-hydrogen", true);
-  } catch (firstErr: any) {
-    const classified = classifyGeminiError(firstErr);
-    console.warn(`[HOUSE GAME AI] Premier essai gemini-4-hydrogen échoué (${classified.code}):`, firstErr?.message);
-    if (!classified.retryable) throw firstErr;
-    await new Promise((r) => setTimeout(r, 500));
+  const attempts: Array<{ model: string; delayMs: number }> = [
+    { model: "gemini-4-hydrogen", delayMs: 0 },
+    { model: "gemini-4-hydrogen", delayMs: 600 },
+    { model: "gemini-4-hydrogen", delayMs: 1400 },
+    { model: "gemini-3.1-flash-lite", delayMs: 600 },
+  ];
+
+  let lastError: any = null;
+  for (let i = 0; i < attempts.length; i++) {
+    const { model, delayMs } = attempts[i];
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
     try {
-      return await runModel("gemini-3.1-flash-lite", false);
-    } catch (secondErr) {
-      console.warn("[HOUSE GAME AI] Second essai gemini-3.1-flash-lite échoué:", secondErr);
-      throw firstErr;
+      return await runModel(model);
+    } catch (err: any) {
+      lastError = err;
+      const classified = classifyGeminiError(err);
+      console.warn(
+        `[HOUSE GAME AI] Essai ${i + 1}/${attempts.length} (${model}) échoué (${classified.code}):`,
+        err?.message
+      );
+      if (!classified.retryable) throw err;
     }
   }
+  throw lastError;
 }
 
 async function runHouseGameAiChat(params: {
@@ -818,33 +845,68 @@ ${snapshot.contextText}
 
 RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date ni aucun produit qui ne figurent pas dans les données ci-dessus. Inclue le contact WhatsApp officiel (${snapshot.shopInfo.whatsapp}) et l'adresse (${snapshot.shopInfo.address}).`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING, description: "Titre interne court de la campagne (max 100 caractères)." },
-            content: { type: Type.STRING, description: "Texte complet prêt à être publié ou copié." },
-            hashtags: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Liste de 3 à 6 hashtags pertinents sans espaces.",
+    const runMarketingModel = async (modelName: string) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING, description: "Titre interne court de la campagne (max 100 caractères)." },
+              content: { type: Type.STRING, description: "Texte complet prêt à être publié ou copié." },
+              hashtags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "Liste de 3 à 6 hashtags pertinents sans espaces.",
+              },
+              linkedEntityLabel: {
+                type: Type.STRING,
+                description: "Nom court du produit, tournoi ou événement mis en avant.",
+              },
             },
-            linkedEntityLabel: {
-              type: Type.STRING,
-              description: "Nom court du produit, tournoi ou événement mis en avant.",
-            },
+            required: ["title", "content", "hashtags", "linkedEntityLabel"],
           },
-          required: ["title", "content", "hashtags", "linkedEntityLabel"],
         },
-      },
-    });
+      });
 
-    const parsed = JSON.parse(response.text || "{}");
+    const attempts: Array<{ model: string; delayMs: number }> = [
+      { model: "gemini-4-hydrogen", delayMs: 0 },
+      { model: "gemini-4-hydrogen", delayMs: 600 },
+      { model: "gemini-3.1-flash-lite", delayMs: 600 },
+    ];
+
+    let response: any = null;
+    let lastError: any = null;
+    for (let i = 0; i < attempts.length; i++) {
+      const { model, delayMs } = attempts[i];
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+      try {
+        response = await runMarketingModel(model);
+        break;
+      } catch (err: any) {
+        lastError = err;
+        const classified = classifyGeminiError(err);
+        console.warn(
+          `[HOUSE GAME AI] Marketing essai ${i + 1}/${attempts.length} (${model}) échoué (${classified.code}):`,
+          err?.message
+        );
+        if (!classified.retryable) throw err;
+      }
+    }
+    if (!response) throw lastError;
+
+    const rawText = (response.text || "{}").trim();
+    let parsed: Record<string, any> = {};
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+      parsed = JSON.parse(cleaned || "{}");
+    }
     return res.json({
       title: String(parsed.title || "Campagne HOUSE GAME").slice(0, 180),
       content: String(parsed.content || "").slice(0, 5000),
@@ -852,9 +914,11 @@ RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date 
       linkedEntityLabel: String(parsed.linkedEntityLabel || "HOUSE GAME"),
     });
   } catch (error: any) {
+    const classified = classifyGeminiError(error);
     console.error("[HOUSE GAME AI] Marketing generation error:", error);
-    return res.status(500).json({
-      error: "Erreur lors de la génération marketing IA",
+    return res.status(classified.status).json({
+      error: classified.message,
+      code: classified.code,
       details: error?.message || "Erreur inconnue",
     });
   }

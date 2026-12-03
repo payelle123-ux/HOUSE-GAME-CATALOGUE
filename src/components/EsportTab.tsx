@@ -60,6 +60,9 @@ import {
   Eye,
   EyeOff,
   ShieldAlert,
+  BookOpen,
+  ArrowRight,
+  Layers,
 } from "lucide-react";
 import { EsportDigitalLicenseCard } from "./EsportDigitalLicenseCard";
 import { EsportRankingsPublic } from "./EsportRankingsPublic";
@@ -131,6 +134,37 @@ interface EsportTabProps {
 }
 
 type EsportSubView = "tournaments" | "licenses" | "rankings" | "player-space" | "admin-dash";
+type LeagueSubPage = "presentation" | "calendar" | "archives";
+
+const isTournamentArchived = (t: Tournament): boolean => {
+  const statusNorm = (t.status || "").trim().toLowerCase();
+  if (statusNorm === "terminé" || statusNorm === "termine" || statusNorm === "archivé" || statusNorm === "archive") {
+    return true;
+  }
+  // Never archive tournaments explicitly marked open, ongoing, or upcoming
+  if (
+    statusNorm === "inscriptions ouvertes" ||
+    statusNorm === "en cours" ||
+    statusNorm === "bientôt disponible" ||
+    statusNorm === "bientot disponible"
+  ) {
+    return false;
+  }
+  // Check strict ISO (YYYY-MM-DD) or DD/MM/YYYY date if clearly in the past
+  const dateStr = (t.date || "").trim();
+  let parsed: Date | null = null;
+  const isoMatch = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const frMatch = dateStr.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (isoMatch) {
+    parsed = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]), 23, 59, 59);
+  } else if (frMatch) {
+    parsed = new Date(Number(frMatch[3]), Number(frMatch[2]) - 1, Number(frMatch[1]), 23, 59, 59);
+  }
+  if (parsed && !isNaN(parsed.getTime())) {
+    return parsed.getTime() < Date.now();
+  }
+  return false;
+};
 
 export const EsportTab: React.FC<EsportTabProps> = ({
   tournaments: parentTournaments,
@@ -150,6 +184,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 }) => {
   // Navigation inside Esport Tab
   const [subView, setSubView] = useState<EsportSubView>(() => initialSubView || "tournaments");
+  const [leagueSubPage, setLeagueSubPage] = useState<LeagueSubPage>("presentation");
 
   useEffect(() => {
     if (initialSubView) {
@@ -571,6 +606,8 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 
     if (tid) {
       setSubView("tournaments");
+      const targetObj = tournamentsList.find((item) => item.id === tid);
+      setLeagueSubPage(targetObj && isTournamentArchived(targetObj) ? "archives" : "calendar");
       setHighlightedTournamentId(tid);
       const timer = setTimeout(() => {
         const el = document.getElementById(`tournament-${tid}`);
@@ -580,7 +617,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       }, 400);
       return () => clearTimeout(timer);
     }
-  }, [targetTournamentId]);
+  }, [targetTournamentId, tournamentsList]);
 
   const handleOpenShareModal = (t: Tournament) => {
     sfx.playClick();
@@ -838,9 +875,20 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 
   // ==================== FILTERED DATA ====================
 
+  const activeTournamentsCount = useMemo(
+    () => tournamentsList.filter((t) => !isTournamentArchived(t)).length,
+    [tournamentsList]
+  );
+
+  const archivedTournamentsCount = useMemo(
+    () => tournamentsList.filter((t) => isTournamentArchived(t)).length,
+    [tournamentsList]
+  );
+
   const filteredTournaments = useMemo(() => {
     const q = searchQuery.toLowerCase();
     return tournamentsList.filter((t) => {
+      if (isTournamentArchived(t)) return false;
       const title = (t.title || "").toLowerCase();
       const game = (t.game || "").toLowerCase();
       const location = (t.location || "").toLowerCase();
@@ -852,6 +900,23 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       return matchSearch && matchGame && matchStatus && matchFormat;
     });
   }, [tournamentsList, searchQuery, gameFilter, statusFilter, formatFilter]);
+
+  const filteredArchivedTournaments = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    return tournamentsList
+      .filter((t) => {
+        if (!isTournamentArchived(t)) return false;
+        const title = (t.title || "").toLowerCase();
+        const game = (t.game || "").toLowerCase();
+        const location = (t.location || "").toLowerCase();
+        const format = t.format || "";
+        const matchSearch = title.includes(q) || game.includes(q) || location.includes(q);
+        const matchGame = gameFilter === "Tous" || game.includes(gameFilter.toLowerCase());
+        const matchFormat = formatFilter === "Tous" || format.includes(formatFilter);
+        return matchSearch && matchGame && matchFormat;
+      })
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }, [tournamentsList, searchQuery, gameFilter, formatFilter]);
 
   const uniqueGames = useMemo(() => {
     const games = new Set<string>();
@@ -1811,7 +1876,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
         className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-white/10 no-scrollbar"
       >
         {[
-          { id: "tournaments", label: "Tournois & Calendrier", icon: Trophy, count: tournamentsList.length },
+          { id: "tournaments", label: "ESPORT LEAGUE HG", icon: Trophy, count: tournamentsList.length },
           { id: "licenses", label: "Licences & Vérification", icon: ShieldCheck, count: licenses.length },
           { id: "rankings", label: "Classement & Palmarès", icon: Award, count: publishedRankingsCount },
           { id: "player-space", label: "Espace Joueur", icon: User },
@@ -1856,384 +1921,1230 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       </nav>
 
       {/* ========================================================================= */}
-      {/* VUE 1 : TOURNOIS & CALENDRIER                                              */}
+      {/* VUE 1 : ESPORT LEAGUE HG (3 SOUS-PAGES)                                   */}
       {/* ========================================================================= */}
       {subView === "tournaments" && (
         <section className="space-y-6 animate-fadeIn">
-          {/* Filter & Search Bar */}
-          <div className="rounded-2xl border border-white/10 bg-[#0E121B] p-4 sm:p-5 space-y-4 shadow-xl">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              {/* Search input */}
-              <div className="relative flex-1">
-                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Rechercher un tournoi, un jeu ou un lieu..."
-                  className="w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 py-2 text-xs font-['Chakra_Petch'] text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
-                />
-              </div>
-
-              {/* Admin quick add */}
-              {hasAdminAccess && (
-                <button
-                  onClick={onOpenAddTournament}
-                  className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-md transition"
-                >
-                  <Plus size={14} />
-                  <span>Nouveau Tournoi</span>
-                </button>
-              )}
-            </div>
-
-            {/* Filter pills */}
-            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-['JetBrains_Mono']">
-              {/* Games */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">Jeu :</span>
-                <select
-                  value={gameFilter}
-                  onChange={(e) => setGameFilter(e.target.value)}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-emerald-400 focus:outline-none"
-                >
-                  {uniqueGames.map((g) => (
-                    <option key={g} value={g} className="bg-slate-900 text-white">
-                      {g}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Status */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">Statut :</span>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-emerald-400 focus:outline-none"
-                >
-                  {["Tous", "Inscriptions ouvertes", "En cours", "Terminé", "Bientôt disponible"].map((s) => (
-                    <option key={s} value={s} className="bg-slate-900 text-white">
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Format */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">Format :</span>
-                <select
-                  value={formatFilter}
-                  onChange={(e) => setFormatFilter(e.target.value)}
-                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-emerald-400 focus:outline-none"
-                >
-                  {["Tous", "Élimination directe", "Double élimination", "Groupes"].map((f) => (
-                    <option key={f} value={f} className="bg-slate-900 text-white">
-                      {f}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {(searchQuery || gameFilter !== "Tous" || statusFilter !== "Tous" || formatFilter !== "Tous") && (
-                <button
-                  onClick={() => {
-                    setSearchQuery("");
-                    setGameFilter("Tous");
-                    setStatusFilter("Tous");
-                    setFormatFilter("Tous");
-                  }}
-                  className="text-emerald-400 hover:text-emerald-300 text-[11px] underline ml-auto"
-                >
-                  Réinitialiser les filtres
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Tournaments Grid */}
-          {filteredTournaments.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-white/15 bg-[#0E121B] p-12 text-center space-y-4">
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-                <Trophy size={32} />
-              </div>
-              <div className="space-y-1">
-                <h4 className="font-['Orbitron'] text-base sm:text-lg font-bold text-white">
-                  Aucun tournoi pour le moment
-                </h4>
-                <p className="max-w-md font-['Chakra_Petch'] text-xs text-slate-400">
-                  {isAdmin
-                    ? "Votre section esport est prête et complètement vide. Cliquez sur le bouton ci-dessous pour créer et publier votre premier tournoi !"
-                    : "Les prochains tournois officiels HOUSE GAME seront annoncés ici très prochainement. Restez connectés !"}
-                </p>
-              </div>
-              {isAdmin && (
-                <button
-                  onClick={onOpenAddTournament}
-                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_20px_rgba(16,185,129,0.3)] hover:from-emerald-500 hover:to-teal-500 transition active:scale-95"
-                >
-                  <Plus size={15} />
-                  <span>Ajouter un premier tournoi</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredTournaments.map((t, idx) => {
-                const validatedCount = registrations.filter(
-                  (r) => r.tournamentId === t.id && r.status === "validée"
-                ).length;
-                const pendingCount = registrations.filter(
-                  (r) => r.tournamentId === t.id && r.status === "en attente"
-                ).length;
-                const currentSlots = Math.max(t.currentSlots || 0, validatedCount);
-                const maxSlots = t.maxSlots || 32;
-                const remainingSlots = Math.max(0, maxSlots - currentSlots);
-                const slotsPercent = Math.min(100, Math.round((currentSlots / maxSlots) * 100));
-                const isFull = currentSlots >= maxSlots;
-                const isClosed = t.status === "Terminé" || t.status === "Suspendu" || isFull;
-                const isOpen = t.status === "Inscriptions ouvertes" && !isFull;
-
-              return (
-                <ScrollReveal key={t.id} delay={(idx % 6) * 75} direction="up">
-                  <div
-                    id={`tournament-${t.id}`}
-                    className={`group relative flex flex-col justify-between overflow-hidden rounded-3xl border transition-all duration-500 card-gaming-interactive hud-box h-full ${
-                      highlightedTournamentId === t.id
-                        ? "border-emerald-400 bg-[#121926] ring-4 ring-emerald-500/50 shadow-[0_0_40px_rgba(0,255,136,0.35)] scale-[1.01]"
-                        : "border-white/10 bg-[#0E121B] shadow-2xl hover:border-emerald-500/50 hover:bg-[#121723]"
+          {/* 3 Sub-Pages Navigation Strip */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-500/25 bg-[#0E121B]/95 p-2.5 shadow-lg">
+            <div
+              role="tablist"
+              aria-label="Sous-pages ESPORT LEAGUE HG"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {[
+                {
+                  id: "presentation" as LeagueSubPage,
+                  label: "Présentation de ESport League",
+                  icon: BookOpen,
+                },
+                {
+                  id: "calendar" as LeagueSubPage,
+                  label: "Tournois & Calendrier",
+                  icon: Calendar,
+                  count: activeTournamentsCount,
+                },
+                {
+                  id: "archives" as LeagueSubPage,
+                  label: "Archives de tournois",
+                  icon: History,
+                  count: archivedTournamentsCount,
+                },
+              ].map((sub) => {
+                const SubIcon = sub.icon;
+                const active = leagueSubPage === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      sfx.playClick();
+                      setLeagueSubPage(sub.id);
+                    }}
+                    className={`flex items-center gap-2 rounded-xl px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold transition active:scale-95 cursor-pointer ${
+                      active
+                        ? "bg-emerald-500/20 text-[#00FF88] border border-emerald-400/50 shadow-[0_0_14px_rgba(0,255,136,0.2)]"
+                        : "bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white border border-white/5"
                     }`}
                   >
-                    {/* Deep link active banner */}
-                    {highlightedTournamentId === t.id && (
-                      <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 px-4 py-2 text-xs font-['JetBrains_Mono'] font-bold text-white shadow-md animate-pulse">
-                        <div className="flex items-center gap-1.5">
-                          <Sparkles size={14} className="text-[#00FF88]" />
-                          <span>TOURNOI SÉLECTIONNÉ VIA LE LIEN PARTAGÉ</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setHighlightedTournamentId(null)}
-                          className="text-white/80 hover:text-white p-0.5 rounded hover:bg-black/20"
-                          title="Fermer la mise en avant"
-                        >
-                          <X size={13} />
-                        </button>
-                      </div>
+                    <SubIcon size={14} className={active ? "text-[#00FF88]" : "text-slate-400"} />
+                    <span>{sub.label}</span>
+                    {typeof sub.count === "number" && (
+                      <span
+                        className={`rounded-full px-2 py-0.2 text-[10px] font-black ${
+                          active
+                            ? "bg-[#00FF88] text-black"
+                            : "bg-white/10 text-slate-300"
+                        }`}
+                      >
+                        {sub.count}
+                      </span>
                     )}
+                  </button>
+                );
+              })}
+            </div>
 
-                    <div>
-                      {/* Top Image Banner */}
-                      <div className="relative h-48 w-full overflow-hidden bg-slate-900">
-                        <img
-                          src={t.image || "https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80"}
-                          alt={t.title}
-                          className="h-full w-full object-cover img-gaming-zoom"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-[#0E121B] via-black/40 to-black/60" />
+            {hasAdminAccess && (
+              <button
+                onClick={onOpenAddTournament}
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-md transition shrink-0 cursor-pointer"
+              >
+                <Plus size={14} />
+                <span>Nouveau Tournoi</span>
+              </button>
+            )}
+          </div>
 
-                        {/* Badges */}
-                        <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                          <span className="rounded-lg border border-[#3E9BFF]/40 bg-black/80 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-[#3E9BFF] backdrop-blur-md">
-                            {t.game}
-                          </span>
+          {/* ----------------------------------------------------------------------- */}
+          {/* SOUS-PAGE 1 : PRÉSENTATION DE ESPORT LEAGUE                             */}
+          {/* ----------------------------------------------------------------------- */}
+          {leagueSubPage === "presentation" && (
+            <div className="space-y-6 animate-fadeIn">
+              {/* 1. PRÉSENTATION & CALENDRIER SAISON 2026-2027 */}
+              <div className="relative overflow-hidden rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-[#0E1522] via-[#0B101B] to-[#0E1824] p-6 sm:p-8 shadow-2xl">
+                <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
+                <div className="pointer-events-none absolute -left-24 -bottom-24 h-64 w-64 rounded-full bg-[#3E9BFF]/10 blur-3xl" />
 
-                          <span
-                            className={`rounded-lg border px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold backdrop-blur-md flex items-center gap-1.5 ${
-                              isOpen
-                                ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.35)]"
-                                : isClosed
-                                ? "border-slate-600 bg-slate-800 text-slate-400"
-                                : "border-amber-500/50 bg-amber-500/20 text-amber-300"
-                            }`}
-                          >
-                            {isOpen && <span className="h-1.5 w-1.5 rounded-full bg-[#00FF88] badge-live-pulse" />}
-                            <span>{t.status}</span>
-                          </span>
-                        </div>
-
-                        {/* Cash Prize */}
-                        <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between">
-                          <div>
-                            <div className="text-[10px] font-bold font-['JetBrains_Mono'] text-slate-400">
-                              CASH PRIZE GARANTI
-                            </div>
-                            <div className="font-['Orbitron'] text-xl font-black text-amber-400 cash-prize-glow">
-                              {t.cashPrize}
-                            </div>
-                          </div>
-
-                          <div className="text-right">
-                            <div className="text-[10px] font-bold font-['JetBrains_Mono'] text-slate-400">
-                              INSCRIPTION
-                            </div>
-                            <div className="font-['JetBrains_Mono'] text-xs font-bold text-white">
-                              {t.entryFee}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Content Details */}
-                      <div className="p-5 space-y-4">
-                        <div>
-                          <h3 className="font-['Orbitron'] text-base font-bold text-white leading-snug group-hover:text-emerald-400 transition-colors">
-                            {t.title}
-                          </h3>
-                          {t.description && (
-                            <p className="mt-1 font-['Chakra_Petch'] text-xs text-slate-300 line-clamp-2 leading-relaxed">
-                              {t.description}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Meta Grid */}
-                        <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs text-slate-300">
-                          <div className="flex items-center gap-2">
-                            <Calendar size={13} className="text-emerald-400 shrink-0" />
-                            <span>{t.date} ({t.time})</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <MapPin size={13} className="text-[#FF4438] shrink-0" />
-                            <span className="truncate">{t.location}</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Gamepad2 size={13} className="text-[#3E9BFF] shrink-0" />
-                            <span>{t.platform} • {t.format}</span>
-                          </div>
-                        </div>
-
-                        {/* Slots Bar */}
-                        <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs">
-                          <div className="flex justify-between items-center text-[11px] text-slate-400">
-                            <span className="flex items-center gap-1.5">
-                              <span>Places réservées :</span>
-                              {pendingCount > 0 && (
-                                <span
-                                  title={`${pendingCount} inscription(s) en attente de validation`}
-                                  className="rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-300 animate-pulse"
-                                >
-                                  +{pendingCount} en attente
-                                </span>
-                              )}
-                            </span>
-                            <div className="text-right">
-                              <strong className="text-emerald-400 font-bold">
-                                {currentSlots} / {maxSlots} joueurs
-                              </strong>
-                              <span className="text-slate-400 text-[10px] ml-1">
-                                ({remainingSlots} place{remainingSlots > 1 ? "s" : ""} restante{remainingSlots > 1 ? "s" : ""})
-                              </span>
-                            </div>
-                          </div>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-                            <div
-                              className={`h-full rounded-full transition-all duration-500 ${
-                                isFull
-                                  ? "bg-gradient-to-r from-amber-500 to-rose-500"
-                                  : "bg-gradient-to-r from-emerald-500 to-[#00FF88]"
-                              }`}
-                              style={{ width: `${slotsPercent}%` }}
-                            />
-                          </div>
-                        </div>
-                      </div>
+                <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                  <div className="lg:col-span-7 space-y-4">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/10 px-3.5 py-1 text-[11px] font-['JetBrains_Mono'] font-bold text-[#00FF88]">
+                      <Trophy size={13} />
+                      <span>1. PRÉSENTATION • SAISON 2026-2027</span>
                     </div>
 
-                    {/* Actions Bottom */}
-                    <div className="p-5 pt-0 space-y-2.5">
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleOpenRegister(t)}
-                          disabled={isClosed}
-                          className="btn-tap btn-sheen flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_15px_rgba(16,185,129,0.3)] hover:from-emerald-500 hover:to-teal-500 hover:shadow-[0_0_22px_rgba(16,185,129,0.5)] transition active:scale-95 disabled:opacity-40 cursor-pointer"
-                        >
-                          <Trophy size={14} />
-                          <span>{isFull ? "Tournoi complet" : "S'inscrire au tournoi"}</span>
-                        </button>
+                    <h2 className="font-['Orbitron'] text-2xl sm:text-3xl font-black tracking-tight text-white leading-tight">
+                      HOUSE GAME <span className="text-[#00FF88]">ESPORT LEAGUE</span>
+                    </h2>
 
-                        {/* Share Tournament Button */}
-                        <button
-                          type="button"
-                          onClick={() => handleOpenShareModal(t)}
-                          title="Partager le lien de ce tournoi avec votre communauté (WhatsApp, réseaux, QR code)"
-                          className="btn-tap flex items-center justify-center rounded-xl border border-[#3E9BFF]/40 bg-[#3E9BFF]/15 hover:bg-[#3E9BFF]/25 p-3 text-[#3E9BFF] hover:text-white transition active:scale-95 shadow-sm cursor-pointer"
-                        >
-                          <Share2 size={16} />
-                        </button>
+                    <div className="space-y-3 font-['Chakra_Petch'] text-sm sm:text-base text-slate-300 leading-relaxed">
+                      <p>
+                        Dans le cadre de la saison 2026-2027, <strong className="text-white">HOUSE GAME</strong>{" "}
+                        organise l&apos;<strong className="text-emerald-300">ESPORT LEAGUE</strong>, un
+                        championnat consacré à la promotion, à la structuration et à la professionnalisation de la
+                        pratique de l&apos;esport au Cameroun.
+                      </p>
+                      <p>
+                        La saison s&apos;étendra de <strong className="text-white">décembre 2026 à mai 2027</strong>,
+                        avec une programmation régulière de compétitions mensuelles et une édition spéciale organisée
+                        dans le cadre de l&apos;<strong className="text-amber-300">IA GAME EXPO les 06 et 07 février 2027</strong>.
+                      </p>
+                      <p>
+                        Les <strong className="text-[#00FF88]">grandes finales de la saison</strong> se tiendront en{" "}
+                        <strong className="text-white">juillet 2027</strong> et réuniront les meilleurs compétiteurs
+                        issus des différentes disciplines.
+                      </p>
+                    </div>
 
-                        <button
-                          onClick={() => setViewingRulesTournament(t)}
-                          title="Voir le règlement complet"
-                          className="btn-tap rounded-xl border border-white/10 bg-white/5 p-3 text-slate-300 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-white transition cursor-pointer"
-                        >
-                          <Info size={16} />
-                        </button>
-                      </div>
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.playClick();
+                          setLeagueSubPage("calendar");
+                        }}
+                        className="btn-tap flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_20px_rgba(16,185,129,0.35)] transition cursor-pointer"
+                      >
+                        <Calendar size={15} />
+                        <span>Tournois &amp; Calendrier ({activeTournamentsCount})</span>
+                        <ArrowRight size={14} />
+                      </button>
 
-                      {/* Quick Link to Published Final Ranking */}
-                      {competitionRankings.some(
-                        (r) => r.tournamentId === t.id && r.isPublished && r.entries.length > 0
-                      ) && (
-                        <button
-                          onClick={() => {
-                            sfx.playClick();
-                            setSelectedRankingTournamentId(t.id);
-                            setSubView("rankings");
-                          }}
-                          className="btn-tap w-full flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 py-1.5 text-[11px] font-['JetBrains_Mono'] font-bold text-amber-300 hover:text-white transition cursor-pointer"
-                        >
-                          <Crown size={12} className="text-amber-400" />
-                          <span>Voir le classement final</span>
-                        </button>
-                      )}
-
-                      {/* Admin Actions */}
-                      {hasAdminAccess && (
-                        <div className="flex items-center justify-between pt-2 border-t border-white/5 text-[11px] font-['JetBrains_Mono']">
-                          <button
-                            onClick={() => {
-                              sfx.playClick();
-                              setSelectedRankingTournamentId(t.id);
-                              setSubView("admin-dash");
-                              setTimeout(() => {
-                                document
-                                  .getElementById("esport-auto-rankings-admin")
-                                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
-                              }, 120);
-                            }}
-                            className="text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
-                          >
-                            <Crown size={11} />
-                            <span>Gérer classement</span>
-                          </button>
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => onEditTournament(t)}
-                              className="text-amber-400 hover:underline cursor-pointer"
-                            >
-                              Modifier
-                            </button>
-                            <span className="text-white/20">•</span>
-                            <button
-                              onClick={() => onDeleteTournament(t)}
-                              className="text-rose-400 hover:underline cursor-pointer"
-                            >
-                              Supprimer
-                            </button>
-                          </div>
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.playClick();
+                          setLeagueSubPage("archives");
+                        }}
+                        className="btn-tap flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 px-5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-slate-200 hover:text-white transition cursor-pointer"
+                      >
+                        <History size={15} className="text-amber-400" />
+                        <span>Archives de tournois ({archivedTournamentsCount})</span>
+                      </button>
                     </div>
                   </div>
-                </ScrollReveal>
-              );
-            })}
-          </div>
-        )}
-      </section>
+
+                  {/* Repères Clés de la Saison */}
+                  <div className="lg:col-span-5 grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl border border-emerald-500/25 bg-black/40 p-4 space-y-1">
+                      <div className="flex items-center gap-1.5 text-[10px] font-['JetBrains_Mono'] font-bold text-emerald-300">
+                        <Calendar size={12} />
+                        <span>SAISON RÉGULIÈRE</span>
+                      </div>
+                      <div className="font-['Orbitron'] text-base sm:text-lg font-black text-white">
+                        Déc 2026 – Mai 2027
+                      </div>
+                      <p className="text-[11px] font-['Chakra_Petch'] text-slate-400">
+                        Compétitions mensuelles officielles
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-[#3E9BFF]/30 bg-black/40 p-4 space-y-1">
+                      <div className="flex items-center gap-1.5 text-[10px] font-['JetBrains_Mono'] font-bold text-[#3E9BFF]">
+                        <Sparkles size={12} />
+                        <span>ÉDITION SPÉCIALE</span>
+                      </div>
+                      <div className="font-['Orbitron'] text-base sm:text-lg font-black text-white">
+                        06–07 Fév 2027
+                      </div>
+                      <p className="text-[11px] font-['Chakra_Petch'] text-slate-400">
+                        Dans le cadre de l&apos;IA GAME EXPO
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-amber-500/30 bg-black/40 p-4 space-y-1">
+                      <div className="flex items-center gap-1.5 text-[10px] font-['JetBrains_Mono'] font-bold text-amber-300">
+                        <Crown size={12} />
+                        <span>GRANDES FINALES</span>
+                      </div>
+                      <div className="font-['Orbitron'] text-base sm:text-lg font-black text-amber-400">
+                        Juillet 2027
+                      </div>
+                      <p className="text-[11px] font-['Chakra_Petch'] text-slate-400">
+                        Meilleurs joueurs de chaque jeu
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-purple-500/25 bg-black/40 p-4 space-y-1">
+                      <div className="flex items-center gap-1.5 text-[10px] font-['JetBrains_Mono'] font-bold text-purple-300">
+                        <Coins size={12} />
+                        <span>DOTATION MENSUELLE</span>
+                      </div>
+                      <div className="font-['Orbitron'] text-base sm:text-lg font-black text-white">
+                        15 000 XAF
+                      </div>
+                      <p className="text-[11px] font-['Chakra_Petch'] text-slate-400">
+                        Inscription : 1 000 XAF / joueur
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. DISCIPLINES ET PROGRAMMATION HABITUELLE */}
+              <div className="rounded-3xl border border-white/10 bg-[#0E121B] p-6 sm:p-7 space-y-5 shadow-xl">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 text-[11px] font-['JetBrains_Mono'] font-bold text-[#00FF88]">
+                    <Gamepad2 size={14} />
+                    <span>2. DISCIPLINES ET PROGRAMMATION HABITUELLE</span>
+                  </div>
+                  <h3 className="font-['Orbitron'] text-lg sm:text-xl font-bold text-white">
+                    Calendrier Mensuel des Samedis
+                  </h3>
+                  <p className="font-['Chakra_Petch'] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    En dehors de la période spéciale de février, les compétitions seront organisées chaque mois
+                    selon la programmation suivante :
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {[
+                    {
+                      day: "Premier samedi",
+                      game: "TEKKEN 8",
+                      accent: "border-rose-500/35 bg-rose-500/10 text-rose-300",
+                      badge: "COMBAT 3D",
+                    },
+                    {
+                      day: "Deuxième samedi",
+                      game: "EA SPORTS FC 27",
+                      accent: "border-emerald-500/35 bg-emerald-500/10 text-[#00FF88]",
+                      badge: "FOOTBALL",
+                    },
+                    {
+                      day: "Troisième samedi",
+                      game: "STREET FIGHTER 6",
+                      accent: "border-[#3E9BFF]/35 bg-[#3E9BFF]/10 text-[#3E9BFF]",
+                      badge: "VERSUS FIGHTING",
+                    },
+                    {
+                      day: "Quatrième samedi",
+                      game: "NARUTO STORM & DEMON SLAYER",
+                      accent: "border-amber-500/35 bg-amber-500/10 text-amber-300",
+                      badge: "ANIME ARENA",
+                    },
+                  ].map((slot) => (
+                    <div
+                      key={slot.day}
+                      className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-2.5 hover:border-emerald-500/40 transition"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase text-slate-300">
+                          {slot.day}
+                        </span>
+                        <span className={`rounded-lg border px-2 py-0.5 font-['JetBrains_Mono'] text-[9px] font-bold ${slot.accent}`}>
+                          {slot.badge}
+                        </span>
+                      </div>
+                      <h4 className="font-['Orbitron'] text-sm sm:text-base font-black text-white leading-snug">
+                        {slot.game}
+                      </h4>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. CONDITIONS DE PARTICIPATION ET DOTATIONS + 4. SYSTÈME DE QUALIFICATION */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* 3. CONDITIONS DE PARTICIPATION ET DOTATIONS */}
+                <div className="rounded-3xl border border-white/10 bg-[#0E121B] p-6 sm:p-7 space-y-5 shadow-xl">
+                  <div className="space-y-1.5">
+                    <div className="inline-flex items-center gap-2 text-[11px] font-['JetBrains_Mono'] font-bold text-amber-400">
+                      <Coins size={14} />
+                      <span>3. CONDITIONS DE PARTICIPATION ET DOTATIONS</span>
+                    </div>
+                    <h3 className="font-['Orbitron'] text-lg font-bold text-white">
+                      Frais &amp; Récompenses Financières
+                    </h3>
+                    <p className="font-['Chakra_Petch'] text-xs sm:text-sm text-slate-300">
+                      Chaque compétition mensuelle sera organisée selon les conditions financières suivantes :
+                    </p>
+                  </div>
+
+                  <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/40">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-white/10 bg-white/5 font-['JetBrains_Mono'] text-[11px] uppercase text-slate-400">
+                          <th className="px-4 py-3 font-bold">Désignation</th>
+                          <th className="px-4 py-3 font-bold text-right">Montant</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/10 text-xs sm:text-sm">
+                        <tr>
+                          <td className="px-4 py-3.5 font-['Chakra_Petch'] text-slate-200">
+                            Frais d&apos;inscription par participant
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-['Orbitron'] font-black text-white">
+                            1 000 XAF
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="px-4 py-3.5 font-['Chakra_Petch'] text-slate-200">
+                            Cash Prize par compétition mensuelle
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-['Orbitron'] font-black text-amber-400">
+                            15 000 XAF
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="space-y-2 font-['Chakra_Petch'] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    <p>
+                      Chaque participant devra s&apos;acquitter des frais d&apos;inscription correspondant à la
+                      discipline choisie.
+                    </p>
+                    <p>
+                      Les compétitions donneront lieu à l&apos;attribution de récompenses financières et à
+                      l&apos;établissement des classements permettant de suivre les performances des joueurs tout au
+                      long de la saison.
+                    </p>
+                  </div>
+                </div>
+
+                {/* 4. SYSTÈME DE QUALIFICATION */}
+                <div className="rounded-3xl border border-white/10 bg-[#0E121B] p-6 sm:p-7 space-y-5 shadow-xl flex flex-col justify-between">
+                  <div className="space-y-4">
+                    <div className="space-y-1.5">
+                      <div className="inline-flex items-center gap-2 text-[11px] font-['JetBrains_Mono'] font-bold text-[#3E9BFF]">
+                        <Award size={14} />
+                        <span>4. SYSTÈME DE QUALIFICATION</span>
+                      </div>
+                      <h3 className="font-['Orbitron'] text-lg font-bold text-white">
+                        Phase Qualificative : Novembre 2026 à Mai 2027
+                      </h3>
+                    </div>
+
+                    <ul className="space-y-2.5 font-['Chakra_Petch'] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                      <li className="flex items-start gap-2.5">
+                        <CheckCircle2 size={15} className="text-emerald-400 shrink-0 mt-0.5" />
+                        <span>
+                          La période de <strong className="text-white">Novembre 2026 à Mai 2027</strong> constitue la
+                          phase qualificative de l&apos;ESPORT LEAGUE.
+                        </span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <CheckCircle2 size={15} className="text-emerald-400 shrink-0 mt-0.5" />
+                        <span>
+                          Les joueurs participeront aux différentes compétitions de leur discipline et verront leurs
+                          performances enregistrées afin d&apos;établir des classements.
+                        </span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <CheckCircle2 size={15} className="text-[#3E9BFF] shrink-0 mt-0.5" />
+                        <span>
+                          L&apos;étape spéciale de février, organisée à l&apos;<strong className="text-white">IA GAME EXPO</strong>,
+                          sera intégrée au parcours compétitif de la saison.
+                        </span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <CheckCircle2 size={15} className="text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          À l&apos;issue de la période qualificative, les meilleurs joueurs seront retenus pour
+                          participer aux <strong className="text-amber-300">grandes finales de juillet 2027</strong>.
+                        </span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Info size={15} className="text-slate-400 shrink-0 mt-0.5" />
+                        <span>
+                          Les modalités de classement, le nombre de finalistes et les critères de qualification seront
+                          précisés dans le règlement officiel.
+                        </span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-2 border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.playClick();
+                        setSubView("licenses");
+                      }}
+                      className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-3.5 py-2 font-['JetBrains_Mono'] text-[11px] font-bold text-emerald-300 transition cursor-pointer"
+                    >
+                      Joueurs certifiés ({licenses.length}) →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.playClick();
+                        setSubView("rankings");
+                      }}
+                      className="rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3.5 py-2 font-['JetBrains_Mono'] text-[11px] font-bold text-amber-300 transition cursor-pointer"
+                    >
+                      Classement &amp; Palmarès →
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 5. GRANDES FINALES — JUILLET 2027 & 6. AMBITION DE LA SAISON */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* GRANDES FINALES — JUILLET 2027 */}
+                <div className="lg:col-span-6 rounded-3xl border border-amber-500/30 bg-gradient-to-br from-[#141720] to-[#0E121B] p-6 sm:p-7 space-y-4 shadow-xl">
+                  <div className="inline-flex items-center gap-2 text-[11px] font-['JetBrains_Mono'] font-bold text-amber-400">
+                    <Crown size={14} />
+                    <span>5. GRANDES FINALES — JUILLET 2027</span>
+                  </div>
+                  <h3 className="font-['Orbitron'] text-lg font-bold text-white">
+                    Le Couronnement des Champions
+                  </h3>
+                  <div className="space-y-2.5 font-['Chakra_Petch'] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    <p>
+                      Le mois de <strong className="text-amber-300">juillet 2027</strong> sera consacré aux grandes
+                      finales de l&apos;ESPORT LEAGUE.
+                    </p>
+                    <p>
+                      Cette dernière étape réunira les meilleurs compétiteurs de chaque discipline afin de désigner
+                      les champions de la saison 2026-2027.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-amber-500/20 bg-black/35 p-4 space-y-2.5">
+                    <div className="font-['JetBrains_Mono'] text-[11px] font-bold text-amber-300">
+                      Les finales seront accompagnées de :
+                    </div>
+                    <ul className="space-y-2 font-['Chakra_Petch'] text-xs sm:text-sm text-slate-200">
+                      {[
+                        "Confrontations décisives entre les joueurs qualifiés.",
+                        "Remise des trophées et récompenses.",
+                        "Distinctions des meilleurs compétiteurs.",
+                        "Valorisation des communautés gaming.",
+                        "Célébration des partenaires et acteurs de la saison.",
+                      ].map((point) => (
+                        <li key={point} className="flex items-start gap-2">
+                          <Trophy size={13} className="text-amber-400 shrink-0 mt-1" />
+                          <span>{point}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {/* AMBITION DE LA SAISON */}
+                <div className="lg:col-span-6 rounded-3xl border border-emerald-500/25 bg-[#0E121B] p-6 sm:p-7 flex flex-col justify-between space-y-5 shadow-xl">
+                  <div className="space-y-4">
+                    <div className="inline-flex items-center gap-2 text-[11px] font-['JetBrains_Mono'] font-bold text-[#00FF88]">
+                      <Flame size={14} />
+                      <span>6. AMBITION DE LA SAISON</span>
+                    </div>
+                    <h3 className="font-['Orbitron'] text-lg font-bold text-white">
+                      Structurer l&apos;Écosystème Esport au Cameroun
+                    </h3>
+                    <div className="space-y-3 font-['Chakra_Petch'] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                      <p>
+                        À travers l&apos;<strong className="text-white">ESPORT LEAGUE</strong>, HOUSE GAME ambitionne
+                        de mettre en place un championnat régulier, accessible et compétitif, capable de fédérer les
+                        communautés gaming, de détecter les talents et de contribuer à l&apos;émergence d&apos;un
+                        écosystème esport structuré au Cameroun.
+                      </p>
+                      <p>
+                        L&apos;intégration des compétitions à l&apos;<strong className="text-[#3E9BFF]">IA GAME EXPO</strong>{" "}
+                        constitue une occasion supplémentaire de rapprocher l&apos;esport du grand public et de
+                        renforcer les passerelles entre divertissement, industrie vidéoludique et professionnalisation.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Closing Manifesto Callout */}
+                  <div className="rounded-2xl border border-emerald-500/35 bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-[#3E9BFF]/15 p-5 space-y-2 text-center">
+                    <p className="font-['Orbitron'] text-xs sm:text-sm font-black tracking-wide text-white leading-relaxed">
+                      UN CHAMPIONNAT. PLUSIEURS DISCIPLINES. SIX MOIS DE COMPÉTITION.
+                      <br />
+                      <span className="text-[#00FF88]">UN RENDEZ-VOUS POUR LES CHAMPIONS EN JUILLET.</span>
+                    </p>
+                    <div className="pt-2 border-t border-white/10">
+                      <div className="font-['Orbitron'] text-sm font-black text-amber-400 tracking-widest">
+                        HOUSE GAME
+                      </div>
+                      <div className="font-['Chakra_Petch'] text-xs sm:text-sm italic text-slate-200">
+                        Former les champions de demain. Structurer l&apos;esport d&apos;aujourd&apos;hui.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ----------------------------------------------------------------------- */}
+          {/* SOUS-PAGE 2 : TOURNOIS & CALENDRIER (ACTIFS & À VENIR)                  */}
+          {/* ----------------------------------------------------------------------- */}
+          {leagueSubPage === "calendar" && (
+            <div className="space-y-6 animate-fadeIn">
+              {/* Filter & Search Bar */}
+              <div className="rounded-2xl border border-white/10 bg-[#0E121B] p-4 sm:p-5 space-y-4 shadow-xl">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  {/* Search input */}
+                  <div className="relative flex-1">
+                    <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Rechercher un tournoi actif, un jeu ou un lieu..."
+                      className="w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 py-2 text-xs font-['Chakra_Petch'] text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                    />
+                  </div>
+
+                  {archivedTournamentsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.playClick();
+                        setLeagueSubPage("archives");
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3.5 py-2 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 transition cursor-pointer"
+                    >
+                      <History size={14} />
+                      <span>Voir les archives ({archivedTournamentsCount})</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Filter pills */}
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-['JetBrains_Mono']">
+                  {/* Games */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Jeu :</span>
+                    <select
+                      value={gameFilter}
+                      onChange={(e) => setGameFilter(e.target.value)}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-emerald-400 focus:outline-none"
+                    >
+                      {uniqueGames.map((g) => (
+                        <option key={g} value={g} className="bg-slate-900 text-white">
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Status */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Statut :</span>
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-emerald-400 focus:outline-none"
+                    >
+                      {["Tous", "Inscriptions ouvertes", "En cours", "Bientôt disponible", "Complet", "Suspendu"].map((s) => (
+                        <option key={s} value={s} className="bg-slate-900 text-white">
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Format */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Format :</span>
+                    <select
+                      value={formatFilter}
+                      onChange={(e) => setFormatFilter(e.target.value)}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-emerald-400 focus:outline-none"
+                    >
+                      {["Tous", "Élimination directe", "Double élimination", "Groupes"].map((f) => (
+                        <option key={f} value={f} className="bg-slate-900 text-white">
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {(searchQuery || gameFilter !== "Tous" || statusFilter !== "Tous" || formatFilter !== "Tous") && (
+                    <button
+                      onClick={() => {
+                        setSearchQuery("");
+                        setGameFilter("Tous");
+                        setStatusFilter("Tous");
+                        setFormatFilter("Tous");
+                      }}
+                      className="text-emerald-400 hover:text-emerald-300 text-[11px] underline ml-auto"
+                    >
+                      Réinitialiser les filtres
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Active Tournaments Grid */}
+              {filteredTournaments.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-white/15 bg-[#0E121B] p-12 text-center space-y-4">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                    <Trophy size={32} />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="font-['Orbitron'] text-base sm:text-lg font-bold text-white">
+                      Aucun tournoi actif ou à venir pour le moment
+                    </h4>
+                    <p className="max-w-md font-['Chakra_Petch'] text-xs text-slate-400">
+                      {hasAdminAccess
+                        ? "Aucun tournoi en cours ou planifié ne correspond à ces filtres. Créez un nouveau tournoi ou consultez les archives."
+                        : "Les prochains tournois officiels ESPORT LEAGUE HG seront annoncés ici très prochainement. Vous pouvez consulter les éditions passées dans les archives !"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    {archivedTournamentsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.playClick();
+                          setLeagueSubPage("archives");
+                        }}
+                        className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 transition cursor-pointer"
+                      >
+                        <History size={15} />
+                        <span>Consulter les archives ({archivedTournamentsCount})</span>
+                      </button>
+                    )}
+                    {hasAdminAccess && (
+                      <button
+                        onClick={onOpenAddTournament}
+                        className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_20px_rgba(16,185,129,0.3)] hover:from-emerald-500 hover:to-teal-500 transition active:scale-95 cursor-pointer"
+                      >
+                        <Plus size={15} />
+                        <span>Ajouter un tournoi</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredTournaments.map((t, idx) => {
+                    const validatedCount = registrations.filter(
+                      (r) => r.tournamentId === t.id && r.status === "validée"
+                    ).length;
+                    const pendingCount = registrations.filter(
+                      (r) => r.tournamentId === t.id && r.status === "en attente"
+                    ).length;
+                    const currentSlots = Math.max(t.currentSlots || 0, validatedCount);
+                    const maxSlots = t.maxSlots || 32;
+                    const remainingSlots = Math.max(0, maxSlots - currentSlots);
+                    const slotsPercent = Math.min(100, Math.round((currentSlots / maxSlots) * 100));
+                    const isFull = currentSlots >= maxSlots;
+                    const isClosed = t.status === "Terminé" || t.status === "Suspendu" || isFull;
+                    const isOpen = t.status === "Inscriptions ouvertes" && !isFull;
+
+                    return (
+                      <ScrollReveal key={t.id} delay={(idx % 6) * 75} direction="up">
+                        <div
+                          id={`tournament-${t.id}`}
+                          className={`group relative flex flex-col justify-between overflow-hidden rounded-3xl border transition-all duration-500 card-gaming-interactive hud-box h-full ${
+                            highlightedTournamentId === t.id
+                              ? "border-emerald-400 bg-[#121926] ring-4 ring-emerald-500/50 shadow-[0_0_40px_rgba(0,255,136,0.35)] scale-[1.01]"
+                              : "border-white/10 bg-[#0E121B] shadow-2xl hover:border-emerald-500/50 hover:bg-[#121723]"
+                          }`}
+                        >
+                          {/* Deep link active banner */}
+                          {highlightedTournamentId === t.id && (
+                            <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 px-4 py-2 text-xs font-['JetBrains_Mono'] font-bold text-white shadow-md animate-pulse">
+                              <div className="flex items-center gap-1.5">
+                                <Sparkles size={14} className="text-[#00FF88]" />
+                                <span>TOURNOI SÉLECTIONNÉ VIA LE LIEN PARTAGÉ</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setHighlightedTournamentId(null)}
+                                className="text-white/80 hover:text-white p-0.5 rounded hover:bg-black/20"
+                                title="Fermer la mise en avant"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          )}
+
+                          <div>
+                            {/* Top Image Banner */}
+                            <div className="relative h-48 w-full overflow-hidden bg-slate-900">
+                              <img
+                                src={t.image || "https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80"}
+                                alt={t.title}
+                                className="h-full w-full object-cover img-gaming-zoom"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-[#0E121B] via-black/40 to-black/60" />
+
+                              {/* Badges */}
+                              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                                <span className="rounded-lg border border-[#3E9BFF]/40 bg-black/80 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-[#3E9BFF] backdrop-blur-md">
+                                  {t.game}
+                                </span>
+
+                                <span
+                                  className={`rounded-lg border px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold backdrop-blur-md flex items-center gap-1.5 ${
+                                    isOpen
+                                      ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.35)]"
+                                      : isClosed
+                                      ? "border-slate-600 bg-slate-800 text-slate-400"
+                                      : "border-amber-500/50 bg-amber-500/20 text-amber-300"
+                                  }`}
+                                >
+                                  {isOpen && <span className="h-1.5 w-1.5 rounded-full bg-[#00FF88] badge-live-pulse" />}
+                                  <span>{t.status}</span>
+                                </span>
+                              </div>
+
+                              {/* Cash Prize */}
+                              <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between">
+                                <div>
+                                  <div className="text-[10px] font-bold font-['JetBrains_Mono'] text-slate-400">
+                                    CASH PRIZE GARANTI
+                                  </div>
+                                  <div className="font-['Orbitron'] text-xl font-black text-amber-400 cash-prize-glow">
+                                    {t.cashPrize}
+                                  </div>
+                                </div>
+
+                                <div className="text-right">
+                                  <div className="text-[10px] font-bold font-['JetBrains_Mono'] text-slate-400">
+                                    INSCRIPTION
+                                  </div>
+                                  <div className="font-['JetBrains_Mono'] text-xs font-bold text-white">
+                                    {t.entryFee}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Content Details */}
+                            <div className="p-5 space-y-4">
+                              <div>
+                                <h3 className="font-['Orbitron'] text-base font-bold text-white leading-snug group-hover:text-emerald-400 transition-colors">
+                                  {t.title}
+                                </h3>
+                                {t.description && (
+                                  <p className="mt-1 font-['Chakra_Petch'] text-xs text-slate-300 line-clamp-2 leading-relaxed">
+                                    {t.description}
+                                  </p>
+                                )}
+                              </div>
+
+                              {/* Meta Grid */}
+                              <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs text-slate-300">
+                                <div className="flex items-center gap-2">
+                                  <Calendar size={13} className="text-emerald-400 shrink-0" />
+                                  <span>{t.date} ({t.time})</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <MapPin size={13} className="text-[#FF4438] shrink-0" />
+                                  <span className="truncate">{t.location}</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <Gamepad2 size={13} className="text-[#3E9BFF] shrink-0" />
+                                  <span>{t.platform} • {t.format}</span>
+                                </div>
+                              </div>
+
+                              {/* Slots Bar */}
+                              <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs">
+                                <div className="flex justify-between items-center text-[11px] text-slate-400">
+                                  <span className="flex items-center gap-1.5">
+                                    <span>Places réservées :</span>
+                                    {pendingCount > 0 && (
+                                      <span
+                                        title={`${pendingCount} inscription(s) en attente de validation`}
+                                        className="rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-300 animate-pulse"
+                                      >
+                                        +{pendingCount} en attente
+                                      </span>
+                                    )}
+                                  </span>
+                                  <div className="text-right">
+                                    <strong className="text-emerald-400 font-bold">
+                                      {currentSlots} / {maxSlots} joueurs
+                                    </strong>
+                                    <span className="text-slate-400 text-[10px] ml-1">
+                                      ({remainingSlots} place{remainingSlots > 1 ? "s" : ""} restante{remainingSlots > 1 ? "s" : ""})
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-500 ${
+                                      isFull
+                                        ? "bg-gradient-to-r from-amber-500 to-rose-500"
+                                        : "bg-gradient-to-r from-emerald-500 to-[#00FF88]"
+                                    }`}
+                                    style={{ width: `${slotsPercent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Actions Bottom */}
+                          <div className="p-5 pt-0 space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => handleOpenRegister(t)}
+                                disabled={isClosed}
+                                className="btn-tap btn-sheen flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_15px_rgba(16,185,129,0.3)] hover:from-emerald-500 hover:to-teal-500 hover:shadow-[0_0_22px_rgba(16,185,129,0.5)] transition active:scale-95 disabled:opacity-40 cursor-pointer"
+                              >
+                                <Trophy size={14} />
+                                <span>{isFull ? "Tournoi complet" : "S'inscrire au tournoi"}</span>
+                              </button>
+
+                              {/* Share Tournament Button */}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenShareModal(t)}
+                                title="Partager le lien de ce tournoi avec votre communauté (WhatsApp, réseaux, QR code)"
+                                className="btn-tap flex items-center justify-center rounded-xl border border-[#3E9BFF]/40 bg-[#3E9BFF]/15 hover:bg-[#3E9BFF]/25 p-3 text-[#3E9BFF] hover:text-white transition active:scale-95 shadow-sm cursor-pointer"
+                              >
+                                <Share2 size={16} />
+                              </button>
+
+                              <button
+                                onClick={() => setViewingRulesTournament(t)}
+                                title="Voir le règlement complet"
+                                className="btn-tap rounded-xl border border-white/10 bg-white/5 p-3 text-slate-300 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-white transition cursor-pointer"
+                              >
+                                <Info size={16} />
+                              </button>
+                            </div>
+
+                            {/* Quick Link to Published Final Ranking */}
+                            {competitionRankings.some(
+                              (r) => r.tournamentId === t.id && r.isPublished && r.entries.length > 0
+                            ) && (
+                              <button
+                                onClick={() => {
+                                  sfx.playClick();
+                                  setSelectedRankingTournamentId(t.id);
+                                  setSubView("rankings");
+                                }}
+                                className="btn-tap w-full flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 py-1.5 text-[11px] font-['JetBrains_Mono'] font-bold text-amber-300 hover:text-white transition cursor-pointer"
+                              >
+                                <Crown size={12} className="text-amber-400" />
+                                <span>Voir le classement final</span>
+                              </button>
+                            )}
+
+                            {/* Admin Actions */}
+                            {hasAdminAccess && (
+                              <div className="flex items-center justify-between pt-2 border-t border-white/5 text-[11px] font-['JetBrains_Mono']">
+                                <button
+                                  onClick={() => {
+                                    sfx.playClick();
+                                    setSelectedRankingTournamentId(t.id);
+                                    setSubView("admin-dash");
+                                    setTimeout(() => {
+                                      document
+                                        .getElementById("esport-auto-rankings-admin")
+                                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                                    }, 120);
+                                  }}
+                                  className="text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Crown size={11} />
+                                  <span>Gérer classement</span>
+                                </button>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    onClick={() => onEditTournament(t)}
+                                    className="text-amber-400 hover:underline cursor-pointer"
+                                  >
+                                    Modifier
+                                  </button>
+                                  <span className="text-white/20">•</span>
+                                  <button
+                                    onClick={() => onDeleteTournament(t)}
+                                    className="text-rose-400 hover:underline cursor-pointer"
+                                  >
+                                    Supprimer
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </ScrollReveal>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ----------------------------------------------------------------------- */}
+          {/* SOUS-PAGE 3 : ARCHIVES DE TOURNOIS (TOURNOIS PASSÉS & FINIS)            */}
+          {/* ----------------------------------------------------------------------- */}
+          {leagueSubPage === "archives" && (
+            <div className="space-y-6 animate-fadeIn">
+              {/* Archives Header Banner */}
+              <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-r from-[#0E121B] via-[#131722] to-[#0E121B] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-['JetBrains_Mono'] font-bold text-amber-400">
+                    <History size={13} />
+                    <span>HISTORIQUE OFFICIEL DES COMPÉTITIONS</span>
+                  </div>
+                  <h2 className="font-['Orbitron'] text-lg sm:text-xl font-bold text-white">
+                    Archives des Tournois Passés &amp; Terminés
+                  </h2>
+                  <p className="font-['Chakra_Petch'] text-xs text-slate-400">
+                    Retrouvez toutes les éditions précédentes de l&apos;ESPORT LEAGUE HG, leurs cash prizes distribués et leurs classements officiels.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center">
+                    <div className="font-['Orbitron'] text-lg font-black text-amber-300">
+                      {archivedTournamentsCount}
+                    </div>
+                    <div className="font-['JetBrains_Mono'] text-[10px] text-amber-200/80">
+                      ÉDITION{archivedTournamentsCount > 1 ? "S" : ""} ARCHIVÉE{archivedTournamentsCount > 1 ? "S" : ""}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Filter & Search Bar for Archives */}
+              <div className="rounded-2xl border border-white/10 bg-[#0E121B] p-4 sm:p-5 space-y-4 shadow-xl">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="relative flex-1">
+                    <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Rechercher dans les archives (titre, jeu, lieu)..."
+                      className="w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 py-2 text-xs font-['Chakra_Petch'] text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-['JetBrains_Mono']">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Jeu :</span>
+                    <select
+                      value={gameFilter}
+                      onChange={(e) => setGameFilter(e.target.value)}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-amber-400 focus:outline-none"
+                    >
+                      {uniqueGames.map((g) => (
+                        <option key={g} value={g} className="bg-slate-900 text-white">
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Format :</span>
+                    <select
+                      value={formatFilter}
+                      onChange={(e) => setFormatFilter(e.target.value)}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 text-xs focus:border-amber-400 focus:outline-none"
+                    >
+                      {["Tous", "Élimination directe", "Double élimination", "Groupes"].map((f) => (
+                        <option key={f} value={f} className="bg-slate-900 text-white">
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {(searchQuery || gameFilter !== "Tous" || formatFilter !== "Tous") && (
+                    <button
+                      onClick={() => {
+                        setSearchQuery("");
+                        setGameFilter("Tous");
+                        setFormatFilter("Tous");
+                      }}
+                      className="text-amber-400 hover:text-amber-300 text-[11px] underline ml-auto"
+                    >
+                      Réinitialiser les filtres
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Archived Tournaments Grid */}
+              {filteredArchivedTournaments.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-amber-500/20 bg-[#0E121B] p-12 text-center space-y-4">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
+                    <History size={32} />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="font-['Orbitron'] text-base sm:text-lg font-bold text-white">
+                      Aucun tournoi archivé pour le moment
+                    </h4>
+                    <p className="max-w-md font-['Chakra_Petch'] text-xs text-slate-400">
+                      Dès qu&apos;un tournoi passe au statut « Terminé » (ou que sa date est dépassée), il est automatiquement archivé ici avec ses résultats et classements.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfx.playClick();
+                      setLeagueSubPage("calendar");
+                    }}
+                    className="flex items-center gap-2 rounded-xl bg-white/10 hover:bg-white/15 px-5 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-white transition cursor-pointer"
+                  >
+                    <Calendar size={14} />
+                    <span>Voir Tournois &amp; Calendrier</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredArchivedTournaments.map((t, idx) => {
+                    const validatedCount = registrations.filter(
+                      (r) => r.tournamentId === t.id && r.status === "validée"
+                    ).length;
+                    const totalParticipants = Math.max(t.currentSlots || 0, validatedCount);
+                    const publishedRanking = competitionRankings.find(
+                      (r) => r.tournamentId === t.id && r.isPublished && r.entries.length > 0
+                    );
+                    const championEntry = publishedRanking
+                      ? [...publishedRanking.entries].sort((a, b) => a.position - b.position)[0]
+                      : null;
+
+                    return (
+                      <ScrollReveal key={t.id} delay={(idx % 6) * 75} direction="up">
+                        <div
+                          id={`tournament-${t.id}`}
+                          className={`group relative flex flex-col justify-between overflow-hidden rounded-3xl border transition-all duration-500 h-full ${
+                            highlightedTournamentId === t.id
+                              ? "border-amber-400 bg-[#151822] ring-4 ring-amber-500/40 shadow-[0_0_35px_rgba(245,158,11,0.3)]"
+                              : "border-white/10 bg-[#0E121B] shadow-2xl hover:border-amber-500/45 hover:bg-[#121622]"
+                          }`}
+                        >
+                          {highlightedTournamentId === t.id && (
+                            <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-amber-600 to-orange-600 px-4 py-2 text-xs font-['JetBrains_Mono'] font-bold text-white shadow-md">
+                              <div className="flex items-center gap-1.5">
+                                <History size={14} />
+                                <span>TOURNOI ARCHIVÉ SÉLECTIONNÉ</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setHighlightedTournamentId(null)}
+                                className="text-white/80 hover:text-white p-0.5 rounded hover:bg-black/20"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          )}
+
+                          <div>
+                            <div className="relative h-44 w-full overflow-hidden bg-slate-900">
+                              <img
+                                src={t.image || "https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80"}
+                                alt={t.title}
+                                className="h-full w-full object-cover grayscale-[35%] group-hover:grayscale-0 transition-all duration-500"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-[#0E121B] via-black/45 to-black/65" />
+
+                              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                                <span className="rounded-lg border border-[#3E9BFF]/40 bg-black/80 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-[#3E9BFF] backdrop-blur-md">
+                                  {t.game}
+                                </span>
+                                <span className="rounded-lg border border-amber-500/50 bg-amber-500/20 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-amber-300 backdrop-blur-md flex items-center gap-1">
+                                  <CheckCircle2 size={11} />
+                                  <span>TERMINÉ • ARCHIVÉ</span>
+                                </span>
+                              </div>
+
+                              <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between">
+                                <div>
+                                  <div className="text-[10px] font-bold font-['JetBrains_Mono'] text-slate-400">
+                                    CASH PRIZE DISTRIBUÉ
+                                  </div>
+                                  <div className="font-['Orbitron'] text-lg font-black text-amber-400">
+                                    {t.cashPrize}
+                                  </div>
+                                </div>
+                                <div className="text-right">
+                                  <div className="text-[10px] font-bold font-['JetBrains_Mono'] text-slate-400">
+                                    PARTICIPANTS
+                                  </div>
+                                  <div className="font-['JetBrains_Mono'] text-xs font-bold text-white">
+                                    {totalParticipants} / {t.maxSlots || 32} joueurs
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="p-5 space-y-4">
+                              <div>
+                                <h3 className="font-['Orbitron'] text-base font-bold text-white leading-snug group-hover:text-amber-300 transition-colors">
+                                  {t.title}
+                                </h3>
+                                {t.description && (
+                                  <p className="mt-1 font-['Chakra_Petch'] text-xs text-slate-400 line-clamp-2 leading-relaxed">
+                                    {t.description}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs text-slate-300">
+                                <div className="flex items-center gap-2">
+                                  <Calendar size={13} className="text-amber-400 shrink-0" />
+                                  <span>{t.date} {t.time ? `(${t.time})` : ""}</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <MapPin size={13} className="text-[#FF4438] shrink-0" />
+                                  <span className="truncate">{t.location}</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <Gamepad2 size={13} className="text-[#3E9BFF] shrink-0" />
+                                  <span>{t.platform} • {t.format}</span>
+                                </div>
+                              </div>
+
+                              {/* Champion Highlight if ranking is published */}
+                              {championEntry && (
+                                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Crown size={15} className="text-amber-400 shrink-0" />
+                                    <div className="min-w-0">
+                                      <div className="text-[9px] font-['JetBrains_Mono'] font-bold text-amber-300 uppercase">
+                                        Vainqueur / 1er Classement
+                                      </div>
+                                      <div className="font-['Orbitron'] text-xs font-bold text-white truncate">
+                                        {championEntry.gamerTag}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  {typeof championEntry.points === "number" && (
+                                    <span className="rounded-lg bg-black/40 px-2 py-0.5 font-['JetBrains_Mono'] text-[11px] font-bold text-amber-300 shrink-0">
+                                      {championEntry.points} pts
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="p-5 pt-0 space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              {publishedRanking ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    sfx.playClick();
+                                    setSelectedRankingTournamentId(t.id);
+                                    setSubView("rankings");
+                                  }}
+                                  className="btn-tap flex flex-1 items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 py-3 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 hover:text-white transition cursor-pointer"
+                                >
+                                  <Crown size={14} />
+                                  <span>Voir classement &amp; résultats</span>
+                                </button>
+                              ) : (
+                                <div className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-slate-400">
+                                  <History size={14} />
+                                  <span>Compétition clôturée</span>
+                                </div>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleOpenShareModal(t)}
+                                title="Partager ce tournoi archivé"
+                                className="btn-tap flex items-center justify-center rounded-xl border border-[#3E9BFF]/40 bg-[#3E9BFF]/15 hover:bg-[#3E9BFF]/25 p-3 text-[#3E9BFF] hover:text-white transition cursor-pointer"
+                              >
+                                <Share2 size={16} />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setViewingRulesTournament(t)}
+                                title="Voir le règlement de l'édition"
+                                className="btn-tap rounded-xl border border-white/10 bg-white/5 p-3 text-slate-300 hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-white transition cursor-pointer"
+                              >
+                                <Info size={16} />
+                              </button>
+                            </div>
+
+                            {hasAdminAccess && (
+                              <div className="flex items-center justify-between pt-2 border-t border-white/5 text-[11px] font-['JetBrains_Mono']">
+                                <button
+                                  onClick={() => {
+                                    sfx.playClick();
+                                    setSelectedRankingTournamentId(t.id);
+                                    setSubView("admin-dash");
+                                    setTimeout(() => {
+                                      document
+                                        .getElementById("esport-auto-rankings-admin")
+                                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                                    }, 120);
+                                  }}
+                                  className="text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Crown size={11} />
+                                  <span>Gérer classement</span>
+                                </button>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    onClick={() => onEditTournament(t)}
+                                    className="text-amber-400 hover:underline cursor-pointer"
+                                  >
+                                    Modifier
+                                  </button>
+                                  <span className="text-white/20">•</span>
+                                  <button
+                                    onClick={() => onDeleteTournament(t)}
+                                    className="text-rose-400 hover:underline cursor-pointer"
+                                  >
+                                    Supprimer
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </ScrollReveal>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {/* ========================================================================= */}
