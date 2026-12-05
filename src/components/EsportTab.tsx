@@ -63,6 +63,8 @@ import {
   BookOpen,
   ArrowRight,
   Layers,
+  Archive,
+  ArchiveRestore,
 } from "lucide-react";
 import { EsportDigitalLicenseCard } from "./EsportDigitalLicenseCard";
 import { EsportRankingsPublic } from "./EsportRankingsPublic";
@@ -111,6 +113,8 @@ import {
   compressLogoPreservingAlpha,
   DEFAULT_ESPORT_BANNER_CONFIG,
   getTournamentShareUrl,
+  mergeLicenseWithRankingPoints,
+  syncLicensesWithRankings,
 } from "../services/esportService";
 import { sfx } from "../services/soundEffects";
 import { compressImage } from "../services/storage";
@@ -137,6 +141,8 @@ type EsportSubView = "tournaments" | "licenses" | "rankings" | "player-space" | 
 type LeagueSubPage = "presentation" | "calendar" | "archives";
 
 const isTournamentArchived = (t: Tournament): boolean => {
+  if (t.isArchived === true) return true;
+  if (t.isArchived === false) return false;
   const statusNorm = (t.status || "").trim().toLowerCase();
   if (statusNorm === "terminé" || statusNorm === "termine" || statusNorm === "archivé" || statusNorm === "archive") {
     return true;
@@ -205,6 +211,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
   const [adminPinInput, setAdminPinInput] = useState("");
   const [adminPinError, setAdminPinError] = useState<string | null>(null);
   const [showPinPassword, setShowPinPassword] = useState(false);
+  const [isCalendarPinModalOpen, setIsCalendarPinModalOpen] = useState(false);
 
   // Local state for esports module
   const [tournamentsList, setTournamentsList] = useState<Tournament[]>(() => {
@@ -301,7 +308,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                 l.status === liveLics[i]?.status &&
                 l.rankLevel === liveLics[i]?.rankLevel &&
                 l.totalPoints === liveLics[i]?.totalPoints &&
-                l.gamerTag === liveLics[i]?.gamerTag
+                l.gamerTag === liveLics[i]?.gamerTag &&
+                JSON.stringify(l.categoryPoints || {}) ===
+                  JSON.stringify(liveLics[i]?.categoryPoints || {})
             )
           ) {
             return prev;
@@ -415,7 +424,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
               p.currentSlots === merged[idx]?.currentSlots &&
               p.title === merged[idx]?.title &&
               p.status === merged[idx]?.status &&
-              p.maxSlots === merged[idx]?.maxSlots
+              p.maxSlots === merged[idx]?.maxSlots &&
+              p.isArchived === merged[idx]?.isArchived &&
+              p.archivedAt === merged[idx]?.archivedAt
           );
         if (unchanged) {
           return prev;
@@ -478,7 +489,8 @@ export const EsportTab: React.FC<EsportTabProps> = ({
           status: "Active",
           rankLevel: "Challenger",
           gameSpecialties: [reg.game || "Tournoi E-Sport HG"],
-          totalPoints: 100,
+          totalPoints: 0,
+          categoryPoints: { [reg.game || "Tournoi E-Sport HG"]: 0 },
         };
 
         newLicsToSave.push(newLic);
@@ -948,8 +960,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     return /^[A-Z]$/.test(firstChar) ? firstChar : "#";
   };
 
+  const enrichedLicenses = useMemo(() => {
+    return licenses.map((lic) => mergeLicenseWithRankingPoints(lic, competitionRankings));
+  }, [licenses, competitionRankings]);
+
   const sortedLicenses = useMemo(() => {
-    return [...licenses].sort((a, b) => {
+    return [...enrichedLicenses].sort((a, b) => {
       const cmp = getLicenseSortKey(a).localeCompare(getLicenseSortKey(b), "fr", {
         sensitivity: "base",
         numeric: true,
@@ -959,7 +975,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
         sensitivity: "base",
       });
     });
-  }, [licenses]);
+  }, [enrichedLicenses]);
 
   const certifiedAvailableLetters = useMemo(() => {
     const set = new Set<string>();
@@ -1170,7 +1186,8 @@ export const EsportTab: React.FC<EsportTabProps> = ({
         status: "Active",
         rankLevel: "Challenger",
         gameSpecialties: [reg.game || "Tournoi E-Sport HG"],
-        totalPoints: 100,
+        totalPoints: 0,
+        categoryPoints: { [reg.game || "Tournoi E-Sport HG"]: 0 },
       };
 
       const updatedLics = [newLic, ...licenses];
@@ -1453,7 +1470,8 @@ export const EsportTab: React.FC<EsportTabProps> = ({
         status: "Active",
         rankLevel: "Challenger",
         gameSpecialties: [updatedReg.game || "Tournoi E-Sport"],
-        totalPoints: 100,
+        totalPoints: 0,
+        categoryPoints: { [updatedReg.game || "Tournoi E-Sport"]: 0 },
       };
       updatedLics = [newLic, ...updatedLics];
       setLicenses(updatedLics);
@@ -1518,14 +1536,15 @@ export const EsportTab: React.FC<EsportTabProps> = ({
   // Open Edit License Modal
   const handleOpenEditLicense = (lic: EsportLicense) => {
     sfx.playClick();
-    setEditingLicense(lic);
-    setEditLicGamerTag(lic.gamerTag || "");
-    setEditLicFullName(lic.fullName || "");
-    setEditLicRankLevel(lic.rankLevel || "Challenger");
-    setEditLicStatus(lic.status || "Active");
-    setEditLicExpiresAt(lic.expiresAt || "");
-    setEditLicPoints(lic.totalPoints || 100);
-    setEditLicSpecialties(Array.isArray(lic.gameSpecialties) ? lic.gameSpecialties.join(", ") : "");
+    const enriched = mergeLicenseWithRankingPoints(lic, competitionRankings);
+    setEditingLicense(enriched);
+    setEditLicGamerTag(enriched.gamerTag || "");
+    setEditLicFullName(enriched.fullName || "");
+    setEditLicRankLevel(enriched.rankLevel || "Challenger");
+    setEditLicStatus(enriched.status || "Active");
+    setEditLicExpiresAt(enriched.expiresAt || "");
+    setEditLicPoints(enriched.totalPoints || 0);
+    setEditLicSpecialties(Array.isArray(enriched.gameSpecialties) ? enriched.gameSpecialties.join(", ") : "");
   };
 
   // Save Modified License Information
@@ -1540,6 +1559,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       .filter(Boolean);
 
     const oldSpecs = Array.isArray(editingLicense.gameSpecialties) ? editingLicense.gameSpecialties : [];
+    const nextSpecs = specialties.length > 0 ? specialties : oldSpecs;
+    const primaryCat = nextSpecs[0] || "Catégorie Principale";
+    const parsedPoints = Number.isFinite(Number(editLicPoints)) ? Number(editLicPoints) : 0;
 
     const updatedLic: EsportLicense = {
       ...editingLicense,
@@ -1548,8 +1570,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       rankLevel: editLicRankLevel,
       status: editLicStatus,
       expiresAt: editLicExpiresAt.trim() || editingLicense.expiresAt,
-      totalPoints: Number(editLicPoints) || editingLicense.totalPoints || 100,
-      gameSpecialties: specialties.length > 0 ? specialties : oldSpecs,
+      totalPoints: parsedPoints,
+      categoryPoints: {
+        ...(editingLicense.categoryPoints || {}),
+        [primaryCat]: parsedPoints,
+      },
+      gameSpecialties: nextSpecs,
     };
 
     const updatedLics = licenses.map((l) => (l.id === updatedLic.id ? updatedLic : l));
@@ -1688,20 +1714,67 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     setLicenseToDelete(null);
   };
 
+  const syncAllLicensesFromRankings = (nextRankings: CompetitionRanking[]) => {
+    const { updatedLicenses, changedLicenses } = syncLicensesWithRankings(licenses, nextRankings);
+    if (changedLicenses.length > 0) {
+      setLicenses(updatedLicenses);
+      saveEsportLicenses(updatedLicenses);
+      broadcastEsportEvent("update-licenses", updatedLicenses);
+      changedLicenses.forEach((changedLic) => {
+        saveLicenseCloud(changedLic).catch((err) =>
+          console.warn("Auto-sync license points notice:", err)
+        );
+      });
+
+      if (verificationResult?.license) {
+        const refreshed = updatedLicenses.find((l) => l.id === verificationResult.license?.id);
+        if (refreshed) {
+          setVerificationResult((prev) => (prev ? { ...prev, license: refreshed } : prev));
+        }
+      }
+    }
+
+    // Keep players leaderboard points in sync as well
+    setPlayers((prevPlayers) => {
+      let modified = false;
+      const nextPlayers = prevPlayers.map((p) => {
+        const matchedLic = updatedLicenses.find(
+          (l) =>
+            (l.playerId && p.id && l.playerId === p.id) ||
+            (l.gamerTag && p.gamerTag && l.gamerTag.trim().toLowerCase() === p.gamerTag.trim().toLowerCase())
+        );
+        if (matchedLic && matchedLic.totalPoints !== p.points) {
+          modified = true;
+          return { ...p, points: matchedLic.totalPoints };
+        }
+        return p;
+      });
+      if (modified) {
+        saveEsportPlayers(nextPlayers);
+        return nextPlayers;
+      }
+      return prevPlayers;
+    });
+  };
+
   // Manual Competition Rankings CRUD & Audit Helper
   const handleSaveCompetitionRanking = async (ranking: CompetitionRanking) => {
-    setCompetitionRankings((prev) => {
-      const next = prev.some((r) => r.tournamentId === ranking.tournamentId)
-        ? prev.map((r) => (r.tournamentId === ranking.tournamentId ? ranking : r))
-        : [ranking, ...prev];
-      return next.sort((a, b) => (b.publishedAt || b.updatedAt) - (a.publishedAt || a.updatedAt));
-    });
+    const nextRankings = (
+      competitionRankings.some((r) => r.tournamentId === ranking.tournamentId)
+        ? competitionRankings.map((r) => (r.tournamentId === ranking.tournamentId ? ranking : r))
+        : [ranking, ...competitionRankings]
+    ).sort((a, b) => (b.publishedAt || b.updatedAt) - (a.publishedAt || a.updatedAt));
+
+    setCompetitionRankings(nextRankings);
     await saveCompetitionRankingCloud(ranking);
+    syncAllLicensesFromRankings(nextRankings);
   };
 
   const handleDeleteCompetitionRanking = async (tournamentId: string) => {
-    setCompetitionRankings((prev) => prev.filter((r) => r.tournamentId !== tournamentId));
+    const nextRankings = competitionRankings.filter((r) => r.tournamentId !== tournamentId);
+    setCompetitionRankings(nextRankings);
     await deleteCompetitionRankingCloud(tournamentId);
+    syncAllLicensesFromRankings(nextRankings);
   };
 
   const handleAppendAuditLog = (newLog: EsportAuditLog) => {
@@ -1712,11 +1785,89 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     });
   };
 
+  // Archive / Restore Tournament (Admin-only)
+  const handleArchiveTournament = async (t: Tournament) => {
+    if (!hasAdminAccess) {
+      sfx.playError();
+      setIsCalendarPinModalOpen(true);
+      return;
+    }
+    sfx.playSuccess();
+    const archivedTourn: Tournament = {
+      ...t,
+      isArchived: true,
+      archivedAt: Date.now(),
+      status: "Terminé",
+    };
+
+    const updatedList = tournamentsList.map((item) => (item.id === t.id ? archivedTourn : item));
+    setTournamentsList(updatedList);
+    saveEsportTournaments(updatedList);
+
+    try {
+      await saveTournamentCloud(archivedTourn);
+    } catch (err) {
+      console.warn("saveTournamentCloud archive notice:", err);
+    }
+
+    handleAppendAuditLog({
+      id: `log-archive-${Date.now()}`,
+      action: "Archivage de compétition",
+      actor: "Direction Esport HG",
+      targetId: t.id,
+      targetType: "tournoi",
+      details: `La compétition "${t.title}" (${t.date}) a été archivée dans l'onglet Archives.`,
+      timestamp: Date.now(),
+    });
+
+    showToast(`Compétition « ${t.title} » archivée ! Retrouvez-la dans l'onglet Archives.`);
+  };
+
+  const handleRestoreTournament = async (t: Tournament) => {
+    if (!hasAdminAccess) {
+      sfx.playError();
+      setIsCalendarPinModalOpen(true);
+      return;
+    }
+    sfx.playSuccess();
+    const restoredTourn: Tournament = {
+      ...t,
+      isArchived: false,
+      archivedAt: 0,
+      status:
+        t.status === "Terminé" || t.status === "Archivé"
+          ? "Inscriptions ouvertes"
+          : t.status,
+    };
+
+    const updatedList = tournamentsList.map((item) => (item.id === t.id ? restoredTourn : item));
+    setTournamentsList(updatedList);
+    saveEsportTournaments(updatedList);
+
+    try {
+      await saveTournamentCloud(restoredTourn);
+    } catch (err) {
+      console.warn("saveTournamentCloud restore notice:", err);
+    }
+
+    handleAppendAuditLog({
+      id: `log-restore-${Date.now()}`,
+      action: "Restauration de compétition",
+      actor: "Direction Esport HG",
+      targetId: t.id,
+      targetType: "tournoi",
+      details: `La compétition "${t.title}" a été restaurée dans Tournois & Calendrier.`,
+      timestamp: Date.now(),
+    });
+
+    showToast(`Compétition « ${t.title} » restaurée dans Tournois & Calendrier !`);
+  };
+
   // Public License Verification Trigger
   const handleRunVerification = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     sfx.playClick();
-    const result = verifyEsportLicense(verificationQuery, licenses);
+    const result = verifyEsportLicense(verificationQuery, enrichedLicenses);
     setVerificationResult({
       searched: true,
       found: result.found,
@@ -1816,6 +1967,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       onUnlockAdmin?.();
       setAdminPinError(null);
       setAdminPinInput("");
+      setIsCalendarPinModalOpen(false);
       showToast("Accès administrateur déverrouillé avec succès !");
     } else {
       sfx.playError();
@@ -2033,8 +2185,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                       </p>
                       <p>
                         Les <strong className="text-[#00FF88]">grandes finales de la saison</strong> se tiendront en{" "}
-                        <strong className="text-white">juillet 2027</strong> et réuniront les meilleurs compétiteurs
-                        issus des différentes disciplines.
+                        <strong className="text-white">juillet 2027</strong> et réuniront les{" "}
+                        <strong className="text-amber-300">huit (08) meilleurs compétiteurs</strong> issus des
+                        différentes disciplines.
                       </p>
                     </div>
 
@@ -2103,7 +2256,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                         Juillet 2027
                       </div>
                       <p className="text-[11px] font-['Chakra_Petch'] text-slate-400">
-                        Meilleurs joueurs de chaque jeu
+                        Top 8 (08) de chaque discipline
                       </p>
                     </div>
 
@@ -2339,8 +2492,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                       finales de l&apos;ESPORT LEAGUE.
                     </p>
                     <p>
-                      Cette dernière étape réunira les meilleurs compétiteurs de chaque discipline afin de désigner
-                      les champions de la saison 2026-2027.
+                      Cette dernière étape réunira les{" "}
+                      <strong className="text-white">huit (08) meilleurs compétiteurs</strong> de chaque discipline
+                      afin de désigner les champions de la saison 2026-2027.
                     </p>
                   </div>
 
@@ -2431,19 +2585,37 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                     />
                   </div>
 
-                  {archivedTournamentsCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sfx.playClick();
-                        setLeagueSubPage("archives");
-                      }}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3.5 py-2 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 transition cursor-pointer"
-                    >
-                      <History size={14} />
-                      <span>Voir les archives ({archivedTournamentsCount})</span>
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!hasAdminAccess && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.playClick();
+                          setAdminPinError(null);
+                          setIsCalendarPinModalOpen(true);
+                        }}
+                        title="Saisir le code administrateur pour archiver les compétitions passées"
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:border-amber-500/40 hover:bg-amber-500/10 px-3.5 py-2 font-['JetBrains_Mono'] text-xs font-bold text-slate-300 hover:text-amber-300 transition cursor-pointer"
+                      >
+                        <Lock size={13} />
+                        <span>Code Admin</span>
+                      </button>
+                    )}
+
+                    {archivedTournamentsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.playClick();
+                          setLeagueSubPage("archives");
+                        }}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3.5 py-2 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 transition cursor-pointer"
+                      >
+                        <History size={14} />
+                        <span>Voir les archives ({archivedTournamentsCount})</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Filter pills */}
@@ -2764,9 +2936,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                               </button>
                             )}
 
-                            {/* Admin Actions */}
+                            {/* Admin Actions (Visible uniquement après saisie du code admin) */}
                             {hasAdminAccess && (
-                              <div className="flex items-center justify-between pt-2 border-t border-white/5 text-[11px] font-['JetBrains_Mono']">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5 text-[11px] font-['JetBrains_Mono']">
                                 <button
                                   onClick={() => {
                                     sfx.playClick();
@@ -2781,9 +2953,19 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                                   className="text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
                                 >
                                   <Crown size={11} />
-                                  <span>Gérer classement</span>
+                                  <span>Classement</span>
                                 </button>
                                 <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleArchiveTournament(t)}
+                                    title="Archiver cette compétition (déplacer vers Archives de tournois)"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-amber-300 hover:bg-amber-500/25 hover:text-white transition cursor-pointer"
+                                  >
+                                    <Archive size={11} />
+                                    <span>Archiver</span>
+                                  </button>
+                                  <span className="text-white/20">•</span>
                                   <button
                                     onClick={() => onEditTournament(t)}
                                     className="text-amber-400 hover:underline cursor-pointer"
@@ -3101,7 +3283,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                             </div>
 
                             {hasAdminAccess && (
-                              <div className="flex items-center justify-between pt-2 border-t border-white/5 text-[11px] font-['JetBrains_Mono']">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5 text-[11px] font-['JetBrains_Mono']">
                                 <button
                                   onClick={() => {
                                     sfx.playClick();
@@ -3116,9 +3298,19 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                                   className="text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
                                 >
                                   <Crown size={11} />
-                                  <span>Gérer classement</span>
+                                  <span>Classement</span>
                                 </button>
                                 <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRestoreTournament(t)}
+                                    title="Restaurer cette compétition dans Tournois & Calendrier"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-emerald-300 hover:bg-emerald-500/25 hover:text-white transition cursor-pointer"
+                                  >
+                                    <ArchiveRestore size={11} />
+                                    <span>Restaurer</span>
+                                  </button>
+                                  <span className="text-white/20">•</span>
                                   <button
                                     onClick={() => onEditTournament(t)}
                                     className="text-amber-400 hover:underline cursor-pointer"
@@ -3402,7 +3594,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                   onDelete={hasAdminAccess ? () => handleRequestDeleteLicense(lic) : undefined}
                   onVerifyClick={() => {
                     setVerificationQuery(lic.id);
-                    const res = verifyEsportLicense(lic.id, licenses);
+                    const res = verifyEsportLicense(lic.id, enrichedLicenses);
                     setVerificationResult({
                       searched: true,
                       found: res.found,
@@ -3496,7 +3688,13 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                       {loggedPlayer.gamerTag || "Joueur"}
                     </h3>
                     <p className="font-['Chakra_Petch'] text-xs text-slate-300">
-                      {loggedPlayer.fullName || "Compétiteur"} • Rang : {loggedPlayer.rankTitle || "Challenger"} ({loggedPlayer.points || 0} pts)
+                      {loggedPlayer.fullName || "Compétiteur"} • Rang : {loggedPlayer.rankTitle || "Challenger"} (
+                      {enrichedLicenses.find(
+                        (l) =>
+                          l.playerId === loggedPlayer.id ||
+                          (l.gamerTag || "").toLowerCase() === (loggedPlayer.gamerTag || "").toLowerCase()
+                      )?.totalPoints ?? (loggedPlayer.points || 0)}{" "}
+                      pts)
                     </p>
                   </div>
                 </div>
@@ -3514,19 +3712,19 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                 <h4 className="font-['Orbitron'] text-base font-bold text-white">
                   VOTRE CARTE DE LICENCE OFFICIELLE HOUSE GAME ID
                 </h4>
-                {licenses.find(
+                {enrichedLicenses.find(
                   (l) => l.playerId === loggedPlayer.id || (l.gamerTag || "").toLowerCase() === (loggedPlayer.gamerTag || "").toLowerCase()
                 ) ? (
                   <EsportDigitalLicenseCard
                     license={
-                      licenses.find(
+                      enrichedLicenses.find(
                         (l) => l.playerId === loggedPlayer.id || (l.gamerTag || "").toLowerCase() === (loggedPlayer.gamerTag || "").toLowerCase()
                       )!
                     }
                     customLogoUrl={bannerConfig.logoUrl}
                     partnerLogos={bannerConfig.partnerLogos}
                     onDelete={() => {
-                      const lic = licenses.find(
+                      const lic = enrichedLicenses.find(
                         (l) => l.playerId === loggedPlayer.id || (l.gamerTag || "").toLowerCase() === (loggedPlayer.gamerTag || "").toLowerCase()
                       );
                       if (lic) handleRequestDeleteLicense(lic);
@@ -5825,6 +6023,85 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                 >
                   <Check size={14} />
                   <span>Enregistrer la licence</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* MODAL : ACCÈS ADMIN POUR ARCHIVER / GÉRER LE CALENDRIER */}
+      {isCalendarPinModalOpen && !hasAdminAccess && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-3xl border border-amber-500/40 bg-[#0F131E] p-6 shadow-2xl space-y-5 animate-fadeIn">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <KeyRound size={18} className="text-amber-400" />
+                <h3 className="font-['Orbitron'] text-sm font-bold text-white">
+                  CODE ADMINISTRATEUR REQUIS
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCalendarPinModalOpen(false);
+                  setAdminPinError(null);
+                }}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white transition"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="font-['Chakra_Petch'] text-xs sm:text-sm text-slate-300 leading-relaxed">
+              Saisissez le code administrateur pour activer l&apos;archivage et la restauration des compétitions dans le calendrier.
+            </p>
+
+            <form onSubmit={handleVerifyAdminPin} className="space-y-4">
+              <div className="relative">
+                <input
+                  type={showPinPassword ? "text" : "password"}
+                  value={adminPinInput}
+                  onChange={(e) => {
+                    setAdminPinInput(e.target.value);
+                    if (adminPinError) setAdminPinError(null);
+                  }}
+                  placeholder="Code PIN administrateur..."
+                  autoFocus
+                  className="w-full rounded-xl border border-white/15 bg-white/5 pl-4 pr-11 py-3 font-['JetBrains_Mono'] text-sm text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPinPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  {showPinPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+
+              {adminPinError && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 font-['JetBrains_Mono'] text-xs text-rose-300">
+                  {adminPinError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCalendarPinModalOpen(false);
+                    setAdminPinError(null);
+                  }}
+                  className="rounded-xl px-4 py-2 font-['JetBrains_Mono'] text-xs text-slate-400 hover:text-white transition"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 px-5 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-black shadow-md transition active:scale-95 cursor-pointer"
+                >
+                  <ShieldCheck size={14} />
+                  <span>Déverrouiller</span>
                 </button>
               </div>
             </form>

@@ -755,6 +755,8 @@ export function subscribeToTournaments(
           eligibility: d.eligibility || "",
           organizer: d.organizer || "House Game Esport",
           status: d.status || "Inscriptions ouvertes",
+          isArchived: typeof d.isArchived === "boolean" ? d.isArchived : undefined,
+          archivedAt: typeof d.archivedAt === "number" && d.archivedAt > 0 ? d.archivedAt : undefined,
           createdAt: d.createdAt || Date.now(),
         });
       });
@@ -795,7 +797,10 @@ export async function saveTournamentCloud(tournament: Tournament): Promise<void>
 
   try {
     const docRef = doc(db, TOURNAMENTS_COLL, tournament.id);
-    await setDoc(docRef, tournament, { merge: true });
+    const cleanPayload = Object.fromEntries(
+      Object.entries(tournament).filter(([, v]) => v !== undefined)
+    );
+    await setDoc(docRef, cleanPayload, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `${TOURNAMENTS_COLL}/${tournament.id}`);
   }

@@ -841,6 +841,11 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
       .map((r) => r.trim())
       .filter(Boolean);
 
+    const isReactivated =
+      status === "Inscriptions ouvertes" ||
+      status === "En cours" ||
+      status === "Bientôt disponible";
+
     onSave({
       title,
       game,
@@ -856,6 +861,12 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
       image,
       status,
       rules,
+      ...(editingTournament
+        ? {
+            isArchived: isReactivated ? false : editingTournament.isArchived,
+            archivedAt: isReactivated ? 0 : editingTournament.archivedAt,
+          }
+        : {}),
     });
     onClose();
   };
@@ -938,8 +949,10 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
                 className="w-full rounded-lg border border-white/15 bg-[#141824] px-3 py-2 text-white focus:border-emerald-400 focus:outline-none"
               >
                 <option value="Inscriptions ouvertes">Inscriptions ouvertes</option>
+                <option value="En cours">En cours</option>
                 <option value="Bientôt disponible">Bientôt disponible</option>
                 <option value="Complet">Complet</option>
+                <option value="Suspendu">Suspendu</option>
                 <option value="Terminé">Terminé</option>
               </select>
             </div>

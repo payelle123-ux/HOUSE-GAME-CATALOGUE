@@ -1609,6 +1609,141 @@ export function verifyEsportLicense(
 }
 
 /**
+ * Calcule les points d'un joueur licencié par catégorie/discipline à partir des classements officiels.
+ */
+export function computeLicenseCategoryPoints(
+  lic: EsportLicense,
+  rankings: CompetitionRanking[]
+): {
+  categoryPoints: Record<string, number>;
+  totalPoints: number;
+  hasRankingData: boolean;
+} {
+  const licPlayerId = String(lic.playerId || "").trim();
+  const licGamerTag = String(lic.gamerTag || "").trim().toLowerCase();
+
+  const catTotals: Record<string, number> = {};
+  const catCanonicalNames: Record<string, string> = {};
+  let hasRankingData = false;
+
+  (rankings || []).forEach((ranking) => {
+    const rawCat = String(ranking.gameCategory || ranking.game || "E-Sport HG").trim();
+    const catKey = rawCat.toLowerCase();
+    if (!catCanonicalNames[catKey]) {
+      catCanonicalNames[catKey] = rawCat;
+    }
+
+    const matchingEntry = (ranking.entries || []).find((entry) => {
+      const ePid = String(entry.playerId || "").trim();
+      const eTag = String(entry.gamerTag || "").trim().toLowerCase();
+      if (licPlayerId && ePid && ePid === licPlayerId) return true;
+      if (licGamerTag && eTag && eTag === licGamerTag) return true;
+      return false;
+    });
+
+    if (matchingEntry) {
+      hasRankingData = true;
+      const pts = Number(matchingEntry.points) || 0;
+      catTotals[catKey] = (catTotals[catKey] || 0) + pts;
+    }
+  });
+
+  if (hasRankingData) {
+    const categoryPoints: Record<string, number> = {};
+    let totalPoints = 0;
+    Object.entries(catTotals).forEach(([catKey, pts]) => {
+      const label = catCanonicalNames[catKey] || catKey;
+      categoryPoints[label] = pts;
+      totalPoints += pts;
+    });
+    return { categoryPoints, totalPoints, hasRankingData: true };
+  }
+
+  const existingCats =
+    lic.categoryPoints && typeof lic.categoryPoints === "object"
+      ? lic.categoryPoints
+      : null;
+  if (existingCats && Object.keys(existingCats).length > 0) {
+    const cleanCats: Record<string, number> = {};
+    let total = 0;
+    Object.entries(existingCats).forEach(([k, v]) => {
+      const num = Number(v) || 0;
+      cleanCats[k] = num;
+      total += num;
+    });
+    return { categoryPoints: cleanCats, totalPoints: total, hasRankingData: false };
+  }
+
+  const fallbackCat =
+    (Array.isArray(lic.gameSpecialties) && lic.gameSpecialties[0]) || "Catégorie Principale";
+  return {
+    categoryPoints: { [fallbackCat]: 0 },
+    totalPoints: 0,
+    hasRankingData: false,
+  };
+}
+
+/**
+ * Retourne une copie enrichie de la licence avec les points par catégorie à jour.
+ */
+export function mergeLicenseWithRankingPoints(
+  lic: EsportLicense,
+  rankings: CompetitionRanking[]
+): EsportLicense {
+  const { categoryPoints, totalPoints, hasRankingData } = computeLicenseCategoryPoints(lic, rankings);
+  const existingSpecs = Array.isArray(lic.gameSpecialties) ? lic.gameSpecialties : [];
+  const mergedSpecs = [...existingSpecs];
+
+  if (hasRankingData) {
+    Object.keys(categoryPoints).forEach((cat) => {
+      if (!mergedSpecs.some((s) => s.trim().toLowerCase() === cat.trim().toLowerCase())) {
+        mergedSpecs.push(cat);
+      }
+    });
+  }
+
+  return {
+    ...lic,
+    categoryPoints,
+    totalPoints,
+    gameSpecialties: mergedSpecs,
+  };
+}
+
+/**
+ * Synchronise la liste complète des licences avec les classements et retourne les licences modifiées.
+ */
+export function syncLicensesWithRankings(
+  licenses: EsportLicense[],
+  rankings: CompetitionRanking[]
+): {
+  updatedLicenses: EsportLicense[];
+  changedLicenses: EsportLicense[];
+} {
+  const changedLicenses: EsportLicense[] = [];
+
+  const updatedLicenses = licenses.map((lic) => {
+    const nextLic = mergeLicenseWithRankingPoints(lic, rankings);
+    const prevCatsJson = JSON.stringify(lic.categoryPoints || {});
+    const nextCatsJson = JSON.stringify(nextLic.categoryPoints || {});
+    const prevSpecsJson = JSON.stringify(lic.gameSpecialties || []);
+    const nextSpecsJson = JSON.stringify(nextLic.gameSpecialties || []);
+
+    if (
+      lic.totalPoints !== nextLic.totalPoints ||
+      prevCatsJson !== nextCatsJson ||
+      prevSpecsJson !== nextSpecsJson
+    ) {
+      changedLicenses.push(nextLic);
+      return nextLic;
+    }
+    return lic;
+  });
+
+  return { updatedLicenses, changedLicenses };
+}
+
+/**
  * Split a single CSV/TSV line respecting quotes
  */
 function splitDelimitedLine(line: string, delimiter: string): string[] {

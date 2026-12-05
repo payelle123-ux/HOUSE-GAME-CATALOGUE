@@ -52,6 +52,30 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
   const activePartners = normalizedPartners.filter((p) => Boolean(p.logoUrl && p.logoUrl.trim()));
   const hasAnyPartner = activePartners.length > 0;
 
+  const categoryEntries: [string, number][] = (() => {
+    const raw =
+      license.categoryPoints && typeof license.categoryPoints === "object"
+        ? Object.entries(license.categoryPoints).filter(([cat]) => Boolean(cat && cat.trim()))
+        : [];
+    if (raw.length > 0) {
+      return raw.sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0));
+    }
+    const fallbackCat =
+      (Array.isArray(license.gameSpecialties) && license.gameSpecialties[0]) ||
+      "Catégorie Principale";
+    return [[fallbackCat, Number(license.totalPoints) || 0]];
+  })();
+
+  const computedTotalPoints = categoryEntries.reduce(
+    (sum, [, pts]) => sum + (Number(pts) || 0),
+    0
+  );
+
+  const extraSpecialties = (Array.isArray(license.gameSpecialties) ? license.gameSpecialties : []).filter(
+    (spec) =>
+      !categoryEntries.some(([cat]) => cat.trim().toLowerCase() === spec.trim().toLowerCase())
+  );
+
   const handleCopyId = () => {
     navigator.clipboard.writeText(license.id);
     setCopied(true);
@@ -78,8 +102,8 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
     setIsExporting(true);
 
     try {
-      const width = 640;
-      const height = 420;
+      const width = 660;
+      const height = 450;
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
@@ -107,72 +131,92 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
       ctx.strokeStyle = borderGrad;
       ctx.strokeRect(4, 4, width - 8, height - 8);
 
-      // Top title
+      // Top Header + Custom Logo
+      let titleX = 30;
+      if (customLogoUrl) {
+        const brandImg = await loadImageForCanvas(customLogoUrl);
+        if (brandImg && brandImg.width > 0 && brandImg.height > 0) {
+          ctx.fillStyle = "rgba(0,0,0,0.65)";
+          ctx.fillRect(28, 22, 48, 48);
+          const pad = 4;
+          const scale = Math.min((48 - pad * 2) / brandImg.width, (48 - pad * 2) / brandImg.height);
+          const dw = brandImg.width * scale;
+          const dh = brandImg.height * scale;
+          ctx.drawImage(brandImg, 28 + (48 - dw) / 2, 22 + (48 - dh) / 2, dw, dh);
+          titleX = 88;
+        }
+      }
+
       ctx.fillStyle = "#00FF88";
       ctx.font = "bold 14px Orbitron, sans-serif";
-      ctx.fillText("HOUSE GAME ESPORT • LICENCE OFFICIELLE", 30, 40);
+      ctx.fillText("HOUSE GAME ESPORT • LICENCE OFFICIELLE", titleX, 46);
 
       // Status
       ctx.fillStyle = license.status === "Active" ? "#10B981" : "#F59E0B";
       ctx.font = "bold 12px sans-serif";
-      ctx.fillText(`STATUT : ${(license.status || "ACTIVE").toUpperCase()}`, width - 175, 40);
+      ctx.fillText(`STATUT : ${(license.status || "ACTIVE").toUpperCase()}`, width - 175, 46);
 
       // GamerTag & Full Name
       ctx.fillStyle = "#FFFFFF";
       ctx.font = "bold 26px Orbitron, sans-serif";
-      ctx.fillText(license.gamerTag, 30, 92);
+      ctx.fillText(license.gamerTag, 30, 108);
 
       ctx.fillStyle = "#A0AEC0";
       ctx.font = "14px sans-serif";
-      ctx.fillText(`Nom : ${license.fullName}`, 30, 120);
-      ctx.fillText(`Rang : ${license.rankLevel}  |  Points : ${license.totalPoints || 0} pts`, 30, 145);
+      ctx.fillText(`Nom : ${license.fullName}  •  Rang : ${license.rankLevel}`, 30, 136);
+
+      const categoryPtsSummary = categoryEntries
+        .map(([cat, pts]) => `${cat} : ${pts} pts`)
+        .join("  |  ");
+      ctx.fillStyle = "#00FF88";
+      ctx.font = "bold 14px sans-serif";
+      ctx.fillText(`Catégorie(s) : ${categoryPtsSummary}`, 30, 164);
 
       // License Number
       ctx.fillStyle = "#3E9BFF";
       ctx.font = "bold 16px monospace";
-      ctx.fillText(`N° LICENCE : ${license.id}`, 30, 192);
+      ctx.fillText(`N° LICENCE : ${license.id}`, 30, 204);
 
       // Validity
       ctx.fillStyle = "#718096";
       ctx.font = "12px sans-serif";
-      ctx.fillText(`Émise le : ${license.issuedAt}  •  Expire le : ${license.expiresAt}`, 30, 220);
-      ctx.fillText(`Spécialités : ${license.gameSpecialties?.join(", ") || "Multi-gaming"}`, 30, 245);
+      ctx.fillText(`Émise le : ${license.issuedAt}  •  Expire le : ${license.expiresAt}`, 30, 232);
 
-      // Partner logos strip on exported PNG
+      // Partner logos strip on exported PNG (larger & crisp)
       if (hasAnyPartner) {
         ctx.fillStyle = "#94A3B8";
         ctx.font = "bold 10px monospace";
-        ctx.fillText("PARTENAIRES OFFICIELS :", 30, 285);
+        ctx.fillText("PARTENAIRES OFFICIELS :", 30, 286);
 
         const loadedImgs = await Promise.all(
           activePartners.slice(0, 3).map((p) => loadImageForCanvas(p.logoUrl))
         );
         let xCursor = 30;
-        const boxW = 92;
-        const boxH = 40;
-        const boxY = 296;
+        const boxW = 132;
+        const boxH = 54;
+        const boxY = 300;
         loadedImgs.forEach((img, idx) => {
-          ctx.fillStyle = "rgba(255,255,255,0.95)";
+          ctx.fillStyle = "rgba(255,255,255,0.98)";
           ctx.fillRect(xCursor, boxY, boxW, boxH);
           if (img && img.width > 0 && img.height > 0) {
-            const pad = 5;
+            const pad = 6;
             const scale = Math.min((boxW - pad * 2) / img.width, (boxH - pad * 2) / img.height);
             const dw = img.width * scale;
             const dh = img.height * scale;
             ctx.drawImage(img, xCursor + (boxW - dw) / 2, boxY + (boxH - dh) / 2, dw, dh);
           } else {
             ctx.fillStyle = "#0F172A";
-            ctx.font = "bold 10px sans-serif";
-            ctx.fillText(activePartners[idx]?.name || `Partenaire ${idx + 1}`, xCursor + 8, boxY + 24);
+            ctx.font = "bold 11px sans-serif";
+            ctx.fillText(activePartners[idx]?.name || `Partenaire ${idx + 1}`, xCursor + 10, boxY + 31);
           }
-          xCursor += boxW + 12;
+          xCursor += boxW + 14;
         });
       }
 
       // Security watermark
       ctx.fillStyle = "#475569";
       ctx.font = "10px monospace";
-      ctx.fillText("CERTIFIÉ PAR HOUSE GAME SARL • YAOUNDÉ CAMEROUN • REPRODUCTION INTERDITE", 30, 392);
+      ctx.fillText("CERTIFIÉ PAR HOUSE GAME SARL • YAOUNDÉ CAMEROUN • REPRODUCTION INTERDITE", 30, 422);
 
       // Export to PNG
       const link = document.createElement("a");
@@ -215,18 +259,18 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
 
         {/* Card Header */}
         <div className="relative z-10 flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             {customLogoUrl ? (
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-emerald-500/40 bg-black/50 p-0.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-emerald-400/60 bg-black/75 p-1 shadow-[0_0_16px_rgba(0,255,136,0.22)]">
                 <img src={customLogoUrl} alt="Logo Esport" className="h-full w-full object-contain" />
               </div>
             ) : (
-              <div className="flex h-7 w-9 shrink-0 items-center justify-center rounded-md border border-amber-400/50 bg-gradient-to-br from-amber-300/40 via-yellow-500/20 to-amber-600/40 shadow-inner">
-                <div className="grid grid-cols-2 gap-0.5 opacity-70">
-                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
-                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
-                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
-                  <div className="h-1.5 w-2 rounded-[2px] border border-amber-300/60" />
+              <div className="flex h-10 w-12 shrink-0 items-center justify-center rounded-lg border border-amber-400/60 bg-gradient-to-br from-amber-300/40 via-yellow-500/20 to-amber-600/40 shadow-inner">
+                <div className="grid grid-cols-2 gap-0.5 opacity-80">
+                  <div className="h-2 w-2.5 rounded-[2px] border border-amber-300/70" />
+                  <div className="h-2 w-2.5 rounded-[2px] border border-amber-300/70" />
+                  <div className="h-2 w-2.5 rounded-[2px] border border-amber-300/70" />
+                  <div className="h-2 w-2.5 rounded-[2px] border border-amber-300/70" />
                 </div>
               </div>
             )}
@@ -325,27 +369,46 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
               </div>
             </div>
 
-            {/* Compact Stats */}
-            <div className="grid grid-cols-2 gap-1.5 text-[10px] font-['JetBrains_Mono']">
-              <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1">
-                <span className="text-[8px] text-slate-400 block leading-tight">POINTS HG</span>
-                <strong className="text-emerald-400 font-['Orbitron'] text-[11px]">
-                  {license.totalPoints || 0} pts
-                </strong>
+            {/* Points par Catégorie (Synchronisés en direct avec les classements) */}
+            <div className="rounded-xl border border-emerald-500/25 bg-white/[0.04] px-2.5 py-2 space-y-1 font-['JetBrains_Mono']">
+              <div className="flex items-center justify-between gap-2 text-[8px] text-slate-400 uppercase tracking-wider">
+                <span>
+                  {categoryEntries.length > 1 ? "POINTS PAR CATÉGORIE" : "POINTS CATÉGORIE"}
+                </span>
+                {categoryEntries.length > 1 && (
+                  <span className="text-emerald-300 font-bold">
+                    Total : {computedTotalPoints} pts
+                  </span>
+                )}
               </div>
 
-              <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 min-w-0">
-                <span className="text-[8px] text-slate-400 block leading-tight">CONTACT</span>
-                <strong className="text-slate-200 text-[10px] truncate block">
-                  {license.phoneMasked || "—"}
-                </strong>
+              <div className="space-y-1">
+                {categoryEntries.slice(0, 3).map(([cat, pts]) => (
+                  <div
+                    key={cat}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-black/35 border border-white/5 px-2 py-1"
+                  >
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#3E9BFF] truncate min-w-0">
+                      <Gamepad2 size={10} className="shrink-0" />
+                      <span className="truncate">{cat}</span>
+                    </span>
+                    <strong className="text-[#00FF88] font-['Orbitron'] text-[11px] font-black shrink-0 tabular-nums">
+                      {pts} pts
+                    </strong>
+                  </div>
+                ))}
+                {categoryEntries.length > 3 && (
+                  <div className="text-[9px] text-slate-400 text-right">
+                    +{categoryEntries.length - 3} autre{categoryEntries.length - 3 > 1 ? "s" : ""} catégorie{categoryEntries.length - 3 > 1 ? "s" : ""}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Game Tags */}
-            {license.gameSpecialties && license.gameSpecialties.length > 0 && (
+            {/* Extra Game Tags not already listed above */}
+            {extraSpecialties.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
-                {license.gameSpecialties.slice(0, 2).map((game, i) => (
+                {extraSpecialties.slice(0, 2).map((game, i) => (
                   <span
                     key={i}
                     className="inline-flex items-center rounded border border-[#3E9BFF]/30 bg-[#3E9BFF]/10 px-1.5 py-0.5 font-['JetBrains_Mono'] text-[9px] text-[#3E9BFF] truncate max-w-full"
@@ -354,9 +417,9 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
                     <span className="truncate">{game}</span>
                   </span>
                 ))}
-                {license.gameSpecialties.length > 2 && (
+                {extraSpecialties.length > 2 && (
                   <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-['JetBrains_Mono'] text-[9px] text-slate-400">
-                    +{license.gameSpecialties.length - 2}
+                    +{extraSpecialties.length - 2}
                   </span>
                 )}
               </div>
@@ -364,10 +427,10 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
           </div>
         </div>
 
-        {/* 3 Official Partners Logos Strip */}
+        {/* 3 Official Partners Logos Strip (Larger & Higher Contrast) */}
         {(hasAnyPartner || onManagePartners) && (
-          <div className="relative z-10 border-t border-white/10 py-2">
-            <div className="flex items-center justify-between mb-1">
+          <div className="relative z-10 border-t border-white/10 py-2.5">
+            <div className="flex items-center justify-between mb-1.5">
               <span className="font-['JetBrains_Mono'] text-[8px] font-bold tracking-widest text-slate-400 uppercase">
                 Partenaires officiels
               </span>
@@ -386,18 +449,18 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-2">
               {normalizedPartners.map((partner, idx) =>
                 partner.logoUrl ? (
                   <div
                     key={idx}
                     title={partner.name || `Partenaire ${idx + 1}`}
-                    className="h-7 rounded-md bg-white/95 border border-white/25 px-1.5 py-0.5 flex items-center justify-center shadow-sm overflow-hidden"
+                    className="h-12 rounded-xl bg-white border border-white/70 px-2 py-1 flex items-center justify-center shadow-[0_3px_12px_rgba(0,0,0,0.4)] overflow-hidden"
                   >
                     <img
                       src={partner.logoUrl}
                       alt={partner.name || `Logo partenaire ${idx + 1}`}
-                      className="max-h-5 max-w-full object-contain"
+                      className="max-h-9 w-full object-contain"
                     />
                   </div>
                 ) : onManagePartners ? (
@@ -408,15 +471,15 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
                       e.stopPropagation();
                       onManagePartners();
                     }}
-                    className="h-7 rounded-md border border-dashed border-white/15 bg-white/[0.03] hover:border-emerald-400/50 hover:bg-emerald-500/10 flex items-center justify-center gap-1 font-['JetBrains_Mono'] text-[8px] text-slate-400 hover:text-emerald-300 transition"
+                    className="h-12 rounded-xl border border-dashed border-white/20 bg-white/[0.04] hover:border-emerald-400/50 hover:bg-emerald-500/10 flex items-center justify-center gap-1 font-['JetBrains_Mono'] text-[9px] text-slate-300 hover:text-emerald-300 transition"
                   >
-                    <Plus size={9} />
+                    <Plus size={11} />
                     <span>Logo {idx + 1}</span>
                   </button>
                 ) : (
                   <div
                     key={idx}
-                    className="h-7 rounded-md border border-white/5 bg-white/[0.02] flex items-center justify-center font-['JetBrains_Mono'] text-[8px] text-slate-600"
+                    className="h-12 rounded-xl border border-white/5 bg-white/[0.02] flex items-center justify-center font-['JetBrains_Mono'] text-[9px] text-slate-600"
                   >
                     •
                   </div>

@@ -141,6 +141,8 @@ export interface Tournament {
   status: "Inscriptions ouvertes" | "En cours" | "Bientôt disponible" | "Complet" | "Terminé" | "Suspendu" | string;
   isOfficialLeague?: boolean;
   organizer?: string;
+  isArchived?: boolean;
+  archivedAt?: number;
   createdAt: number;
 }
 
@@ -184,6 +186,7 @@ export interface EsportLicense {
   rankLevel: LicenseRankLevel;
   gameSpecialties: string[];
   totalPoints: number;
+  categoryPoints?: Record<string, number>;
 }
 
 export interface EsportPlayer {
