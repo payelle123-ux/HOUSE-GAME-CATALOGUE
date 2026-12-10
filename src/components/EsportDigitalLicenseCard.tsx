@@ -27,6 +27,46 @@ interface EsportDigitalLicenseCardProps {
   onDelete?: () => void;
 }
 
+const PartnerLogoTile: React.FC<{
+  partner: EsportPartnerLogo;
+  index: number;
+}> = ({ partner, index }) => {
+  const [fitMode, setFitMode] = useState<"cover" | "contain">("contain");
+  const [hasError, setHasError] = useState(false);
+
+  const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const ratio = img.naturalWidth / img.naturalHeight;
+      // Wide logos fill the slot edge-to-edge; square/tall logos stay fully visible without cropping
+      setFitMode(ratio >= 1.45 && ratio <= 3.6 ? "cover" : "contain");
+    }
+  };
+
+  return (
+    <div
+      title={partner.name || `Partenaire ${index + 1}`}
+      className="h-14 w-full rounded-xl border border-white/20 bg-gradient-to-br from-slate-200/20 via-slate-300/15 to-slate-200/20 backdrop-blur-sm shadow-[0_3px_12px_rgba(0,0,0,0.45)] overflow-hidden flex items-center justify-center"
+    >
+      {!hasError ? (
+        <img
+          src={partner.logoUrl}
+          alt={partner.name || `Logo partenaire ${index + 1}`}
+          onLoad={handleLoad}
+          onError={() => setHasError(true)}
+          className={`block h-full w-full ${
+            fitMode === "cover" ? "object-cover" : "object-contain p-0.5"
+          } drop-shadow-[0_1px_5px_rgba(255,255,255,0.35)]`}
+        />
+      ) : (
+        <span className="px-2 text-center font-['JetBrains_Mono'] text-[10px] font-bold text-slate-100 truncate">
+          {partner.name || `Partenaire ${index + 1}`}
+        </span>
+      )}
+    </div>
+  );
+};
+
 export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> = ({
   license,
   showActions = true,
@@ -206,8 +246,16 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
           }
           ctx.clip();
 
+          // Subtle neutral frosted backdrop so dark or light transparent logos are always legible without white borders
+          ctx.fillStyle = "rgba(226, 232, 240, 0.16)";
+          ctx.fillRect(xCursor, boxY, boxW, boxH);
+
           if (img && img.width > 0 && img.height > 0) {
-            const scale = Math.max(boxW / img.width, boxH / img.height);
+            const imgRatio = img.width / img.height;
+            const scale =
+              imgRatio >= 1.45 && imgRatio <= 3.6
+                ? Math.max(boxW / img.width, boxH / img.height)
+                : Math.min((boxW - 4) / img.width, (boxH - 4) / img.height);
             const dw = img.width * scale;
             const dh = img.height * scale;
             ctx.drawImage(img, xCursor + (boxW - dw) / 2, boxY + (boxH - dh) / 2, dw, dh);
@@ -470,43 +518,42 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {normalizedPartners.map((partner, idx) =>
-                partner.logoUrl ? (
-                  <div
-                    key={idx}
-                    title={partner.name || `Partenaire ${idx + 1}`}
-                    className="h-14 w-full rounded-xl border border-white/15 bg-transparent shadow-[0_3px_12px_rgba(0,0,0,0.45)] overflow-hidden"
-                  >
-                    <img
-                      src={partner.logoUrl}
-                      alt={partner.name || `Logo partenaire ${idx + 1}`}
-                      className="block h-full w-full object-cover"
-                    />
-                  </div>
-                ) : onManagePartners ? (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onManagePartners();
-                    }}
-                    className="h-14 w-full rounded-xl border border-dashed border-white/20 bg-white/[0.04] hover:border-emerald-400/50 hover:bg-emerald-500/10 flex items-center justify-center gap-1 font-['JetBrains_Mono'] text-[9px] text-slate-300 hover:text-emerald-300 transition"
-                  >
-                    <Plus size={11} />
-                    <span>Logo {idx + 1}</span>
-                  </button>
-                ) : (
-                  <div
-                    key={idx}
-                    className="h-14 w-full rounded-xl border border-white/5 bg-white/[0.02] flex items-center justify-center font-['JetBrains_Mono'] text-[9px] text-slate-600"
-                  >
-                    •
-                  </div>
-                )
-              )}
-            </div>
+            {onManagePartners ? (
+              <div className="grid grid-cols-3 gap-2">
+                {normalizedPartners.map((partner, idx) =>
+                  partner.logoUrl ? (
+                    <PartnerLogoTile key={`${idx}-${partner.logoUrl.slice(0, 32)}`} partner={partner} index={idx} />
+                  ) : (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onManagePartners();
+                      }}
+                      className="h-14 w-full rounded-xl border border-dashed border-white/20 bg-white/[0.04] hover:border-emerald-400/50 hover:bg-emerald-500/10 flex items-center justify-center gap-1 font-['JetBrains_Mono'] text-[9px] text-slate-300 hover:text-emerald-300 transition"
+                    >
+                      <Plus size={11} />
+                      <span>Logo {idx + 1}</span>
+                    </button>
+                  )
+                )}
+              </div>
+            ) : (
+              <div
+                className={`grid gap-2 ${
+                  activePartners.length === 1
+                    ? "grid-cols-1"
+                    : activePartners.length === 2
+                    ? "grid-cols-2"
+                    : "grid-cols-3"
+                }`}
+              >
+                {activePartners.slice(0, 3).map((partner, idx) => (
+                  <PartnerLogoTile key={`${idx}-${partner.logoUrl.slice(0, 32)}`} partner={partner} index={idx} />
+                ))}
+              </div>
+            )}
           </div>
         )}
 

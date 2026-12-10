@@ -249,13 +249,31 @@ class FirestoreCacheManager {
     });
 
     if (storageKey && typeof localStorage !== "undefined") {
+      const payload = JSON.stringify({ data, timestamp: now });
       try {
-        localStorage.setItem(storageKey, JSON.stringify(data));
+        localStorage.setItem(storageKey, payload);
       } catch {
+        // Reclaim space from legacy/non-essential keys instead of deleting active config/data
+        const evictable = [
+          "hg_products_v2",
+          "hg_esport_logs_v3",
+          "hg_esport_rankings_v3",
+          "hg_ai_conversations_v1",
+          "hg_ai_campaigns_v1",
+          "hg_hgevents_v3",
+        ];
+        for (const k of evictable) {
+          if (k === storageKey) continue;
+          try {
+            localStorage.removeItem(k);
+          } catch {
+            // ignore
+          }
+        }
         try {
-          localStorage.removeItem(storageKey);
+          localStorage.setItem(storageKey, payload);
         } catch {
-          // ignore
+          // Keep existing storage intact if full; memory cache still holds latest data
         }
       }
     }

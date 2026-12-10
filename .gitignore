@@ -6,3 +6,4 @@ coverage/
 *.log
 .env*
 !.env.example
+.hg_esport_partner_logos.json

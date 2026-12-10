@@ -99,7 +99,32 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T)
   }
 }
 
+let serverReadQuotaCooldownUntil = 0;
+let serverWriteQuotaCooldownUntil = 0;
+
+function markServerQuotaIfError(err: unknown, kind: "read" | "write"): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  const code = String((err as any)?.code || "").toLowerCase();
+  if (
+    code === "resource-exhausted" ||
+    msg.includes("resource-exhausted") ||
+    msg.includes("quota limit exceeded") ||
+    msg.includes("quota exceeded") ||
+    msg.includes("429")
+  ) {
+    const until = Date.now() + 30 * 60_000;
+    if (kind === "write" || msg.includes("write units")) {
+      serverWriteQuotaCooldownUntil = Math.max(serverWriteQuotaCooldownUntil, until);
+    } else {
+      serverReadQuotaCooldownUntil = Math.max(serverReadQuotaCooldownUntil, until);
+    }
+    return true;
+  }
+  return false;
+}
+
 async function fetchFirestoreCollection(collectionName: string, pageSize = 150): Promise<any[]> {
+  if (Date.now() < serverReadQuotaCooldownUntil) return [];
   const db = getServerFirestore();
   if (!db) return [];
   try {
@@ -116,12 +141,15 @@ async function fetchFirestoreCollection(collectionName: string, pageSize = 150):
     });
     return items;
   } catch (err) {
-    console.warn(`[HOUSE GAME AI] Erreur lecture collection ${collectionName}:`, err);
+    if (!markServerQuotaIfError(err, "read")) {
+      console.warn(`[HOUSE GAME AI] Erreur lecture collection ${collectionName}:`, err);
+    }
     return [];
   }
 }
 
 async function fetchFirestoreDoc(collectionName: string, docId: string): Promise<Record<string, any> | null> {
+  if (Date.now() < serverReadQuotaCooldownUntil) return null;
   const db = getServerFirestore();
   if (!db) return null;
   try {
@@ -129,12 +157,15 @@ async function fetchFirestoreDoc(collectionName: string, docId: string): Promise
     if (!snap || !snap.exists()) return null;
     return { id: snap.id, ...snap.data() };
   } catch (err) {
-    console.warn(`[HOUSE GAME AI] Erreur lecture document ${collectionName}/${docId}:`, err);
+    if (!markServerQuotaIfError(err, "read")) {
+      console.warn(`[HOUSE GAME AI] Erreur lecture document ${collectionName}/${docId}:`, err);
+    }
     return null;
   }
 }
 
 async function upsertFirestoreDoc(collectionName: string, docId: string, payload: Record<string, any>): Promise<boolean> {
+  if (Date.now() < serverWriteQuotaCooldownUntil) return false;
   const db = getServerFirestore();
   if (!db) return false;
   try {
@@ -143,7 +174,9 @@ async function upsertFirestoreDoc(collectionName: string, docId: string, payload
     await fsSetDoc(fsDoc(db, collectionName, cleanId), sanitized, { merge: true });
     return true;
   } catch (err) {
-    console.warn(`[HOUSE GAME AI] Erreur écriture ${collectionName}/${docId}:`, err);
+    if (!markServerQuotaIfError(err, "write")) {
+      console.warn(`[HOUSE GAME AI] Erreur écriture ${collectionName}/${docId}:`, err);
+    }
     return false;
   }
 }
@@ -173,13 +206,16 @@ interface KnowledgeSnapshot {
   contextText: string;
 }
 
-const KNOWLEDGE_CACHE_TTL_MS = 5 * 60_000;
-const KNOWLEDGE_STALE_TTL_MS = 30 * 60_000;
+const KNOWLEDGE_CACHE_TTL_MS = 45 * 60_000;
+const KNOWLEDGE_STALE_TTL_MS = 6 * 60 * 60_000;
 let cachedKnowledge: KnowledgeSnapshot | null = null;
 let knowledgeRefreshInFlight: Promise<KnowledgeSnapshot> | null = null;
 
 async function refreshLiveKnowledgeNow(): Promise<KnowledgeSnapshot> {
   if (knowledgeRefreshInFlight) return knowledgeRefreshInFlight;
+  if (cachedKnowledge && Date.now() < serverReadQuotaCooldownUntil) {
+    return cachedKnowledge;
+  }
   knowledgeRefreshInFlight = (async () => {
     const now = Date.now();
     const [
@@ -1314,6 +1350,105 @@ function injectSeoMetaIntoHtml(html: string, reqPath: string): string {
       `<meta name="twitter:description" content="${safeDesc}" />`
     );
 }
+
+// ==================== ESPORT PARTNER LOGOS PERSISTENT MIRROR ====================
+interface PartnerLogoSlot {
+  name: string;
+  logoUrl: string;
+}
+const PARTNER_LOGOS_CACHE_FILE = path.resolve(__dirname, ".hg_esport_partner_logos.json");
+let memPartnerLogosCache: PartnerLogoSlot[] | null = null;
+
+function sanitizePartnerLogosPayload(raw: unknown): PartnerLogoSlot[] {
+  const arr = Array.isArray(raw) ? raw : [];
+  return [0, 1, 2].map((i) => {
+    const item = arr[i] as Partial<PartnerLogoSlot> | undefined;
+    return {
+      name: typeof item?.name === "string" ? item.name.slice(0, 60) : "",
+      logoUrl: typeof item?.logoUrl === "string" ? item.logoUrl : "",
+    };
+  });
+}
+
+function readPartnerLogosDiskCache(): PartnerLogoSlot[] | null {
+  if (memPartnerLogosCache && memPartnerLogosCache.some((p) => Boolean(p.logoUrl))) {
+    return memPartnerLogosCache;
+  }
+  try {
+    if (fs.existsSync(PARTNER_LOGOS_CACHE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(PARTNER_LOGOS_CACHE_FILE, "utf8"));
+      const normalized = sanitizePartnerLogosPayload(raw?.partnerLogos ?? raw);
+      if (normalized.some((p) => Boolean(p.logoUrl))) {
+        memPartnerLogosCache = normalized;
+        return normalized;
+      }
+    }
+  } catch {
+    // ignore disk read errors
+  }
+  return null;
+}
+
+function writePartnerLogosDiskCache(logos: PartnerLogoSlot[]): void {
+  const normalized = sanitizePartnerLogosPayload(logos);
+  memPartnerLogosCache = normalized;
+  try {
+    fs.writeFileSync(
+      PARTNER_LOGOS_CACHE_FILE,
+      JSON.stringify({ partnerLogos: normalized, updatedAt: Date.now() }),
+      "utf8"
+    );
+  } catch {
+    // ignore disk write errors
+  }
+}
+
+app.get("/api/esport/partner-logos", async (_req: Request, res: Response) => {
+  try {
+    const cached = readPartnerLogosDiskCache();
+    if (cached) {
+      res.json({ ok: true, partnerLogos: cached, source: "cache" });
+      return;
+    }
+    const dedicated = await fetchFirestoreDoc("settings", "esport_partner_logos");
+    if (dedicated && Array.isArray(dedicated.partnerLogos)) {
+      const norm = sanitizePartnerLogosPayload(dedicated.partnerLogos);
+      if (norm.some((p) => Boolean(p.logoUrl))) {
+        writePartnerLogosDiskCache(norm);
+        res.json({ ok: true, partnerLogos: norm, source: "firestore" });
+        return;
+      }
+    }
+    const banner = await fetchFirestoreDoc("settings", "esport_banner_config");
+    if (banner && Array.isArray(banner.partnerLogos)) {
+      const norm = sanitizePartnerLogosPayload(banner.partnerLogos);
+      if (norm.some((p) => Boolean(p.logoUrl))) {
+        writePartnerLogosDiskCache(norm);
+        res.json({ ok: true, partnerLogos: norm, source: "firestore_banner" });
+        return;
+      }
+    }
+    res.json({ ok: true, partnerLogos: sanitizePartnerLogosPayload([]), source: "empty" });
+  } catch (err) {
+    console.warn("[ESPORT] GET /api/esport/partner-logos error:", err);
+    res.json({ ok: false, partnerLogos: readPartnerLogosDiskCache() || sanitizePartnerLogosPayload([]) });
+  }
+});
+
+app.post("/api/esport/partner-logos", async (req: Request, res: Response) => {
+  try {
+    const norm = sanitizePartnerLogosPayload(req.body?.partnerLogos);
+    writePartnerLogosDiskCache(norm);
+    await upsertFirestoreDoc("settings", "esport_partner_logos", {
+      partnerLogos: norm,
+      updatedAt: Date.now(),
+    });
+    res.json({ ok: true, partnerLogos: norm });
+  } catch (err) {
+    console.warn("[ESPORT] POST /api/esport/partner-logos error:", err);
+    res.status(500).json({ ok: false, error: "Impossible de sauvegarder les logos partenaires" });
+  }
+});
 
 app.get("/robots.txt", (_req: Request, res: Response) => {
   res.setHeader("Content-Type", "text/plain; charset=utf-8");

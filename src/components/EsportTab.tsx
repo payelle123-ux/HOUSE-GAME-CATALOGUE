@@ -5400,12 +5400,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                         )}
                       </div>
 
-                      <div className="h-20 rounded-xl border border-dashed border-white/15 bg-black/30 flex items-center justify-center overflow-hidden">
+                      <div className="h-20 rounded-xl border border-dashed border-white/20 bg-slate-200/15 flex items-center justify-center overflow-hidden p-1">
                         {slot.logoUrl ? (
                           <img
                             src={slot.logoUrl}
                             alt={slot.name || `Partenaire ${idx + 1}`}
-                            className="block h-full w-full object-cover"
+                            className="block h-full w-full object-contain drop-shadow-[0_1px_4px_rgba(255,255,255,0.3)]"
                           />
                         ) : (
                           <span className="font-['JetBrains_Mono'] text-[10px] text-slate-400 text-center">

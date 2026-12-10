@@ -45,6 +45,7 @@ const COLL_LOGS = "esport_logs";
 
 // Banner & Logo Storage Key
 const BANNER_CONFIG_KEY = "hg_esport_banner_config_v3";
+const PARTNER_LOGOS_KEY = "hg_esport_partner_logos_v1";
 
 export interface EsportPartnerLogo {
   name: string;
@@ -75,10 +76,39 @@ export function normalizePartnerLogos(
     const item = arr[i] as Partial<EsportPartnerLogo> | undefined;
     return {
       name: typeof item?.name === "string" ? item.name.slice(0, 60) : "",
-      logoUrl: typeof item?.logoUrl === "string" ? item.logoUrl : "",
+      logoUrl: typeof item?.logoUrl === "string" ? item.logoUrl.trim() : "",
     };
   };
   return [slot(0), slot(1), slot(2)];
+}
+
+export function hasAnyPartnerLogo(logos?: EsportPartnerLogo[] | null): boolean {
+  return Array.isArray(logos) && logos.some((p) => Boolean(p?.logoUrl && p.logoUrl.trim()));
+}
+
+function loadSavedPartnerLogosOnly(): [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(PARTNER_LOGOS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const norm = normalizePartnerLogos(parsed?.partnerLogos ?? parsed);
+    return hasAnyPartnerLogo(norm) ? norm : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePartnerLogosOnly(logos: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo]): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(
+      PARTNER_LOGOS_KEY,
+      JSON.stringify({ partnerLogos: normalizePartnerLogos(logos), updatedAt: Date.now() })
+    );
+  } catch {
+    // ignore storage pressure
+  }
 }
 
 export const DEFAULT_ESPORT_BANNER_CONFIG: EsportBannerConfig = {
@@ -96,38 +126,108 @@ let memBannerConfig: EsportBannerConfig | null = null;
 const bannerConfigSubscribers = new Set<(config: EsportBannerConfig) => void>();
 
 export function loadEsportBannerConfig(): EsportBannerConfig {
-  if (memBannerConfig) return memBannerConfig;
+  if (memBannerConfig) {
+    if (!hasAnyPartnerLogo(memBannerConfig.partnerLogos)) {
+      const fallbackPartners = loadSavedPartnerLogosOnly();
+      if (fallbackPartners) {
+        memBannerConfig = { ...memBannerConfig, partnerLogos: fallbackPartners };
+      }
+    }
+    return memBannerConfig;
+  }
   try {
+    const fallbackPartners = loadSavedPartnerLogosOnly();
     const raw = localStorage.getItem(BANNER_CONFIG_KEY);
-    if (!raw) return DEFAULT_ESPORT_BANNER_CONFIG;
-    const parsed = JSON.parse(raw);
+    if (!raw) {
+      return fallbackPartners
+        ? { ...DEFAULT_ESPORT_BANNER_CONFIG, partnerLogos: fallbackPartners }
+        : DEFAULT_ESPORT_BANNER_CONFIG;
+    }
+    const parsedRaw = JSON.parse(raw);
+    const parsed =
+      parsedRaw && typeof parsedRaw === "object" && "data" in parsedRaw && "timestamp" in parsedRaw
+        ? (parsedRaw.data as Partial<EsportBannerConfig>)
+        : (parsedRaw as Partial<EsportBannerConfig>);
+    const parsedLogos = normalizePartnerLogos(parsed?.partnerLogos);
+    const partnerLogos = hasAnyPartnerLogo(parsedLogos)
+      ? parsedLogos
+      : fallbackPartners || DEFAULT_PARTNER_LOGOS;
+
     const normalized: EsportBannerConfig = {
       ...DEFAULT_ESPORT_BANNER_CONFIG,
       ...parsed,
-      partnerLogos: normalizePartnerLogos(parsed?.partnerLogos),
+      partnerLogos,
     };
     memBannerConfig = normalized;
     return normalized;
   } catch {
-    return DEFAULT_ESPORT_BANNER_CONFIG;
+    const fallbackPartners = loadSavedPartnerLogosOnly();
+    return fallbackPartners
+      ? { ...DEFAULT_ESPORT_BANNER_CONFIG, partnerLogos: fallbackPartners }
+      : DEFAULT_ESPORT_BANNER_CONFIG;
   }
 }
 
 export function saveEsportBannerConfig(config: EsportBannerConfig): boolean {
+  const normalizedLogos = normalizePartnerLogos(config.partnerLogos);
   const normalized: EsportBannerConfig = {
     ...DEFAULT_ESPORT_BANNER_CONFIG,
     ...config,
-    partnerLogos: normalizePartnerLogos(config.partnerLogos),
+    partnerLogos: normalizedLogos,
   };
   memBannerConfig = normalized;
+  savePartnerLogosOnly(normalizedLogos);
   bannerConfigSubscribers.forEach((cb) => {
     try { cb(normalized); } catch { /* ignore */ }
   });
   try {
-    localStorage.setItem(BANNER_CONFIG_KEY, JSON.stringify(normalized));
+    localStorage.setItem(
+      BANNER_CONFIG_KEY,
+      JSON.stringify({ data: normalized, timestamp: Date.now() })
+    );
     return true;
   } catch {
-    return false;
+    // If large bgImageUrl overflows localStorage, still persist lightweight banner config + partner logos
+    try {
+      const compact: EsportBannerConfig = { ...normalized, bgImageUrl: "" };
+      localStorage.setItem(
+        BANNER_CONFIG_KEY,
+        JSON.stringify({ data: compact, timestamp: Date.now() })
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function fetchPartnerLogosServerFallback(): Promise<
+  [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] | null
+> {
+  if (typeof window === "undefined") return null;
+  try {
+    const resp = await fetch("/api/esport/partner-logos", { method: "GET" });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    const norm = normalizePartnerLogos(json?.partnerLogos);
+    return hasAnyPartnerLogo(norm) ? norm : null;
+  } catch {
+    return null;
+  }
+}
+
+async function pushPartnerLogosServerMirror(
+  partnerLogos: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo]
+): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    await fetch("/api/esport/partner-logos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ partnerLogos }),
+    });
+  } catch {
+    // ignore network mirror error
   }
 }
 
@@ -140,39 +240,82 @@ export function subscribeToEsportBannerConfig(
     BANNER_CONFIG_KEY,
     DEFAULT_TTLS.SHOP_INFO
   );
-  const initial = cached?.data
+  const savedPartnersOnly = loadSavedPartnerLogosOnly();
+  const baseInitial = cached?.data
     ? {
         ...DEFAULT_ESPORT_BANNER_CONFIG,
         ...cached.data,
-        partnerLogos: normalizePartnerLogos(cached.data.partnerLogos),
+        partnerLogos: hasAnyPartnerLogo(cached.data.partnerLogos)
+          ? normalizePartnerLogos(cached.data.partnerLogos)
+          : savedPartnersOnly || DEFAULT_PARTNER_LOGOS,
       }
     : loadEsportBannerConfig();
-  onUpdate(initial);
+  memBannerConfig = baseInitial;
+  onUpdate(baseInitial);
+
+  let isCancelled = false;
+
+  // If partner logos are present locally, keep backend mirror warm in background (no Firestore reads)
+  if (hasAnyPartnerLogo(baseInitial.partnerLogos)) {
+    savePartnerLogosOnly(normalizePartnerLogos(baseInitial.partnerLogos));
+  } else {
+    // Recover from backend mirror immediately if localStorage has no partner logos yet
+    fetchPartnerLogosServerFallback().then((serverLogos) => {
+      if (isCancelled || !serverLogos) return;
+      const merged: EsportBannerConfig = {
+        ...(memBannerConfig || baseInitial),
+        partnerLogos: serverLogos,
+      };
+      saveEsportBannerConfig(merged);
+      firestoreCache.set("esport_banner_config", merged, DEFAULT_TTLS.SHOP_INFO, BANNER_CONFIG_KEY);
+    });
+  }
 
   if (cached?.isFresh || firestoreCache.isQuotaCoolingDown()) {
     return () => {
+      isCancelled = true;
       bannerConfigSubscribers.delete(onUpdate);
     };
   }
 
-  let isCancelled = false;
   firestoreCache
     .dedupe("fetch_esport_banner_config", async () => {
-      const snap = await getDoc(doc(db, "settings", "esport_banner_config"));
-      if (snap.exists()) {
-        const data = snap.data() as Partial<EsportBannerConfig>;
-        return {
-          ...DEFAULT_ESPORT_BANNER_CONFIG,
-          ...data,
-          partnerLogos: normalizePartnerLogos(data.partnerLogos),
-        };
-      }
-      return loadEsportBannerConfig();
+      const [bannerSnap, partnersSnap] = await Promise.all([
+        getDoc(doc(db, "settings", "esport_banner_config")),
+        getDoc(doc(db, "settings", "esport_partner_logos")).catch(() => null),
+      ]);
+
+      const bannerData = bannerSnap.exists()
+        ? (bannerSnap.data() as Partial<EsportBannerConfig>)
+        : {};
+      const dedicatedLogos =
+        partnersSnap && partnersSnap.exists()
+          ? normalizePartnerLogos((partnersSnap.data() as any)?.partnerLogos)
+          : null;
+      const bannerLogos = normalizePartnerLogos(bannerData.partnerLogos);
+      const localExisting = loadSavedPartnerLogosOnly();
+
+      const resolvedPartnerLogos =
+        dedicatedLogos && hasAnyPartnerLogo(dedicatedLogos)
+          ? dedicatedLogos
+          : hasAnyPartnerLogo(bannerLogos)
+          ? bannerLogos
+          : localExisting || (await fetchPartnerLogosServerFallback()) || DEFAULT_PARTNER_LOGOS;
+
+      return {
+        ...DEFAULT_ESPORT_BANNER_CONFIG,
+        ...loadEsportBannerConfig(),
+        ...bannerData,
+        partnerLogos: resolvedPartnerLogos,
+      };
     })
     .then((fresh) => {
       if (isCancelled) return;
       saveEsportBannerConfig(fresh);
       firestoreCache.set("esport_banner_config", fresh, DEFAULT_TTLS.SHOP_INFO, BANNER_CONFIG_KEY);
+      if (hasAnyPartnerLogo(fresh.partnerLogos)) {
+        void pushPartnerLogosServerMirror(normalizePartnerLogos(fresh.partnerLogos));
+      }
       bannerConfigSubscribers.forEach((cb) => {
         try { cb(fresh); } catch { /* ignore */ }
       });
@@ -188,13 +331,15 @@ export function subscribeToEsportBannerConfig(
 }
 
 export async function saveEsportBannerConfigCloud(config: EsportBannerConfig): Promise<void> {
+  const normalizedLogos = normalizePartnerLogos(config.partnerLogos);
   const normalized: EsportBannerConfig = {
     ...DEFAULT_ESPORT_BANNER_CONFIG,
     ...config,
-    partnerLogos: normalizePartnerLogos(config.partnerLogos),
+    partnerLogos: normalizedLogos,
   };
   saveEsportBannerConfig(normalized);
   firestoreCache.set("esport_banner_config", normalized, DEFAULT_TTLS.SHOP_INFO, BANNER_CONFIG_KEY);
+  void pushPartnerLogosServerMirror(normalizedLogos);
 
   if (firestoreCache.isWriteQuotaCoolingDown()) {
     return;
@@ -202,7 +347,14 @@ export async function saveEsportBannerConfigCloud(config: EsportBannerConfig): P
 
   try {
     const sanitized = JSON.parse(JSON.stringify(normalized));
-    await setDoc(doc(db, "settings", "esport_banner_config"), sanitized, { merge: true });
+    await Promise.all([
+      setDoc(
+        doc(db, "settings", "esport_partner_logos"),
+        { partnerLogos: normalizedLogos, updatedAt: Date.now() },
+        { merge: true }
+      ),
+      setDoc(doc(db, "settings", "esport_banner_config"), sanitized, { merge: true }),
+    ]);
   } catch (err) {
     firestoreCache.isQuotaError(err, "write");
     console.warn("Firestore saveEsportBannerConfigCloud notice (persisted locally):", err);
@@ -210,9 +362,107 @@ export async function saveEsportBannerConfigCloud(config: EsportBannerConfig): P
 }
 
 /**
- * Compresse et lit un logo en préservant le canal alpha transparent (PNG/SVG/WebP).
+ * Détecte et découpe automatiquement les marges vides/transparentes ou bordures blanches uniformes
+ * autour d'un logo pour qu'il remplisse au maximum son emplacement sur les cartes.
  */
-export function compressLogoPreservingAlpha(file: File, maxDim = 800): Promise<string> {
+function trimLogoCanvasBounds(srcCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  if (w < 12 || h < 12) return srcCanvas;
+  const ctx = srcCanvas.getContext("2d");
+  if (!ctx) return srcCanvas;
+
+  let data: Uint8ClampedArray;
+  try {
+    data = ctx.getImageData(0, 0, w, h).data;
+  } catch {
+    return srcCanvas;
+  }
+
+  const cornerIdx = (x: number, y: number) => (y * w + x) * 4;
+  const corners = [
+    cornerIdx(1, 1),
+    cornerIdx(w - 2, 1),
+    cornerIdx(1, h - 2),
+    cornerIdx(w - 2, h - 2),
+  ];
+  const allCornersNearWhite = corners.every(
+    (idx) => data[idx + 3] >= 245 && data[idx] >= 246 && data[idx + 1] >= 246 && data[idx + 2] >= 246
+  );
+
+  const isBgPixel = (x: number, y: number, stripWhite: boolean): boolean => {
+    const idx = (y * w + x) * 4;
+    const a = data[idx + 3];
+    if (a < 15) return true;
+    if (stripWhite && a >= 245 && data[idx] >= 246 && data[idx + 1] >= 246 && data[idx + 2] >= 246) {
+      return true;
+    }
+    return false;
+  };
+
+  const findBounds = (stripWhite: boolean) => {
+    let minX = w;
+    let minY = h;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!isBgPixel(x, y, stripWhite)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    return { minX, minY, maxX, maxY };
+  };
+
+  let bounds = findBounds(false);
+  const alphaCoverageW = bounds.maxX >= bounds.minX ? (bounds.maxX - bounds.minX + 1) / w : 0;
+  const alphaCoverageH = bounds.maxY >= bounds.minY ? (bounds.maxY - bounds.minY + 1) / h : 0;
+
+  if (allCornersNearWhite && alphaCoverageW > 0.9 && alphaCoverageH > 0.9) {
+    const whiteBounds = findBounds(true);
+    const cw = whiteBounds.maxX - whiteBounds.minX + 1;
+    const ch = whiteBounds.maxY - whiteBounds.minY + 1;
+    if (cw >= w * 0.14 && ch >= h * 0.14 && (cw < w * 0.94 || ch < h * 0.94)) {
+      bounds = whiteBounds;
+    }
+  }
+
+  if (bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY) {
+    return srcCanvas;
+  }
+
+  const pad = 2;
+  const sx = Math.max(0, bounds.minX - pad);
+  const sy = Math.max(0, bounds.minY - pad);
+  const sw = Math.min(w - sx, bounds.maxX - bounds.minX + 1 + pad * 2);
+  const sh = Math.min(h - sy, bounds.maxY - bounds.minY + 1 + pad * 2);
+
+  if (sw >= w * 0.96 && sh >= h * 0.96) {
+    return srcCanvas;
+  }
+
+  const out = document.createElement("canvas");
+  out.width = sw;
+  out.height = sh;
+  const outCtx = out.getContext("2d");
+  if (!outCtx) return srcCanvas;
+  outCtx.clearRect(0, 0, sw, sh);
+  outCtx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  return out;
+}
+
+/**
+ * Compresse et recadre proprement un logo en préservant le canal alpha transparent (WebP alpha compact / PNG fallback).
+ */
+export function compressLogoPreservingAlpha(
+  file: File,
+  maxDim = 800,
+  trimBorders = true
+): Promise<string> {
   return new Promise((resolve, reject) => {
     if (file.type === "image/svg+xml") {
       const reader = new FileReader();
@@ -235,17 +485,24 @@ export function compressLogoPreservingAlpha(file: File, maxDim = 800): Promise<s
           height = maxDim;
         }
         const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
         const ctx = canvas.getContext("2d");
         if (!ctx) {
           resolve(e.target?.result as string);
           return;
         }
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        const finalCanvas = trimBorders ? trimLogoCanvasBounds(canvas) : canvas;
+        const webpData = finalCanvas.toDataURL("image/webp", 0.88);
+        if (webpData.startsWith("data:image/webp")) {
+          resolve(webpData);
+          return;
+        }
         const outputType = file.type === "image/png" ? "image/png" : "image/webp";
-        resolve(canvas.toDataURL(outputType, 0.9));
+        resolve(finalCanvas.toDataURL(outputType, 0.9));
       };
       img.onerror = () => reject(new Error("Image illisible"));
       img.src = e.target?.result as string;
