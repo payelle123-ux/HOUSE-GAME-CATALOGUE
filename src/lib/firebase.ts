@@ -11,12 +11,17 @@ const databaseId =
     ? firebaseConfig.firestoreDatabaseId
     : undefined;
 
-// Use long-polling transport so Cloud Run / iframe proxies do not drop idle gRPC Listen streams
 let firestoreInstance: Firestore;
 try {
   firestoreInstance = initializeFirestore(
     app,
-    { experimentalForceLongPolling: true },
+    {
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: {
+        timeoutSeconds: 15,
+      },
+      ignoreUndefinedProperties: true,
+    },
     databaseId
   );
 } catch {
@@ -24,7 +29,6 @@ try {
 }
 
 export const db = firestoreInstance;
-
 export const auth = getAuth(app);
 
 export default app;

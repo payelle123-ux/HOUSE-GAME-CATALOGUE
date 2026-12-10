@@ -381,8 +381,12 @@ export default function App() {
   const [editingCustomTabItem, setEditingCustomTabItem] = useState<CustomTabItem | null>(null);
   const [itemToDelete, setItemToDelete] = useState<{ tabId: string; itemId: string } | null>(null);
 
-  // Real-time Firestore Subscriptions
+  // Staggered Firestore Subscriptions (prevents 18-query boot storm on WatchStream)
   useEffect(() => {
+    let isUnmounted = false;
+    const secondaryUnsubs: Array<() => void> = [];
+
+    // Critical Batch 1 (t = 0ms): Storefront core & AI config
     const unsubProducts = subscribeToProducts(
       (live) => {
         setProducts(live);
@@ -398,25 +402,11 @@ export default function App() {
       () => setIsCloudConnected(false)
     );
 
-    const unsubRepairs = subscribeToRepairServices(
+    const unsubHome = subscribeToHomeContent(
       (live) => {
-        setRepairServices(live);
+        setHomeContent(live);
       },
-      (err) => console.warn("Repairs sync err:", err)
-    );
-
-    const unsubEvents = subscribeToEvents(
-      (live) => {
-        setEvents(live);
-      },
-      (err) => console.warn("Events sync err:", err)
-    );
-
-    const unsubTournaments = subscribeToTournaments(
-      (live) => {
-        setTournaments(live);
-      },
-      (err) => console.warn("Tournaments sync err:", err)
+      (err) => console.warn("Home content sync err:", err)
     );
 
     const unsubCustomTabs = subscribeToCustomTabs(
@@ -426,92 +416,98 @@ export default function App() {
       (err) => console.warn("Custom tabs sync err:", err)
     );
 
-    const unsubHome = subscribeToHomeContent(
-      (live) => {
-        setHomeContent(live);
-      },
-      (err) => console.warn("Home content sync err:", err)
-    );
-
-    const unsubActivities = subscribeToActivities(
-      (live) => {
-        if (live && live.length > 0) {
-          setActivities(live);
-        }
-      },
-      (err) => console.warn("Activities sync err:", err)
-    );
-
-    const unsubActivitiesBanner = subscribeToActivitiesBanner(
-      (live) => {
-        if (live && live.title) {
-          setActivitiesBanner(live);
-        }
-      },
-      (err) => console.warn("Activities banner sync err:", err)
-    );
-
-    const unsubHgEvents = subscribeToHgEvents(
-      (live) => {
-        if (Array.isArray(live)) {
-          setHgEvents(live);
-        }
-      },
-      (err) => console.warn("HG events sync err:", err)
-    );
-
-    const unsubVenuePhotos = subscribeToVenuePhotos(
-      (live) => {
-        setVenuePhotos(live);
-      },
-      (err) => console.warn("Venue photos sync err:", err)
-    );
-
-    const unsubTeamMembers = subscribeToTeamMembers(
-      (live) => {
-        setTeamMembers(live);
-      },
-      (err) => console.warn("Team members sync err:", err)
-    );
-
     const unsubAiConfig = subscribeToAiConfig((live) => setAiConfig(live));
-    const unsubAiKnowledge = subscribeToAiKnowledge((live) => setAiKnowledge(live));
-    const unsubAiConversations = subscribeToAiConversations((live) => setAiConversations(live));
-    const unsubAiCampaigns = subscribeToAiCampaigns((live) => setAiCampaigns(live));
-    const unsubAiRoles = subscribeToAiRoles((live) => setAiRoles(live));
 
-    const unsubEsportRegs = subscribeToEsportRegistrations(
-      (liveRegs) => {
-        if (!isInitialMountRef.current) {
-          const incoming = liveRegs.find((r) => !knownRegIdsRef.current.has(r.id));
-          if (incoming && isAdminRef.current) {
-            sfx.playRegistrationAlert();
-            setNewRegAlert(incoming);
-            if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
-              try {
-                new Notification("🎮 Nouvelle Inscription HOUSE GAME ESPORT !", {
-                  body: `${incoming.gamerTag} (${incoming.fullName}) s'est inscrit au tournoi « ${incoming.tournamentTitle} ».`,
-                  icon: "/assets/aistudio/hg_logo__1__a3208585.png",
-                });
-              } catch (e) {
-                console.warn("Notification error:", e);
+    // Batch 2 (t = 400ms): Esport, Events & Repair services
+    const batch2Timer = window.setTimeout(() => {
+      if (isUnmounted) return;
+      secondaryUnsubs.push(
+        subscribeToTournaments(
+          (live) => setTournaments(live),
+          (err) => console.warn("Tournaments sync err:", err)
+        ),
+        subscribeToEvents(
+          (live) => setEvents(live),
+          (err) => console.warn("Events sync err:", err)
+        ),
+        subscribeToRepairServices(
+          (live) => setRepairServices(live),
+          (err) => console.warn("Repairs sync err:", err)
+        ),
+        subscribeToEsportRegistrations(
+          (liveRegs) => {
+            if (!isInitialMountRef.current) {
+              const incoming = liveRegs.find((r) => !knownRegIdsRef.current.has(r.id));
+              if (incoming && isAdminRef.current) {
+                sfx.playRegistrationAlert();
+                setNewRegAlert(incoming);
+                if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+                  try {
+                    new Notification("🎮 Nouvelle Inscription HOUSE GAME ESPORT !", {
+                      body: `${incoming.gamerTag} (${incoming.fullName}) s'est inscrit au tournoi « ${incoming.tournamentTitle} ».`,
+                      icon: "/assets/aistudio/hg_logo__1__a3208585.png",
+                    });
+                  } catch (e) {
+                    console.warn("Notification error:", e);
+                  }
+                }
               }
+            } else {
+              isInitialMountRef.current = false;
             }
-          }
-        } else {
-          isInitialMountRef.current = false;
-        }
 
-        const cleanRegs = (liveRegs || []).filter(
-          (r): r is EsportRegistration =>
-            Boolean(r && typeof r === "object" && !Array.isArray(r) && r.id && r.tournamentId && r.gamerTag)
-        );
-        cleanRegs.forEach((r) => knownRegIdsRef.current.add(r.id));
-        setEsportRegistrations(cleanRegs);
-        saveEsportRegistrations(cleanRegs);
-      },
-      (err) => console.warn("Esport registrations sync err:", err)
-    );
+            const cleanRegs = (liveRegs || []).filter(
+              (r): r is EsportRegistration =>
+                Boolean(r && typeof r === "object" && !Array.isArray(r) && r.id && r.tournamentId && r.gamerTag)
+            );
+            cleanRegs.forEach((r) => knownRegIdsRef.current.add(r.id));
+            setEsportRegistrations(cleanRegs);
+            saveEsportRegistrations(cleanRegs);
+          },
+          (err) => console.warn("Esport registrations sync err:", err)
+        )
+      );
+    }, 400);
+
+    // Batch 3 (t = 900ms): Activities, Venue, Team & AI Knowledge base
+    const batch3Timer = window.setTimeout(() => {
+      if (isUnmounted) return;
+      secondaryUnsubs.push(
+        subscribeToActivities(
+          (live) => {
+            if (live && live.length > 0) {
+              setActivities(live);
+            }
+          },
+          (err) => console.warn("Activities sync err:", err)
+        ),
+        subscribeToActivitiesBanner(
+          (live) => {
+            if (live && live.title) {
+              setActivitiesBanner(live);
+            }
+          },
+          (err) => console.warn("Activities banner sync err:", err)
+        ),
+        subscribeToHgEvents(
+          (live) => {
+            if (Array.isArray(live)) {
+              setHgEvents(live);
+            }
+          },
+          (err) => console.warn("HG events sync err:", err)
+        ),
+        subscribeToVenuePhotos(
+          (live) => setVenuePhotos(live),
+          (err) => console.warn("Venue photos sync err:", err)
+        ),
+        subscribeToTeamMembers(
+          (live) => setTeamMembers(live),
+          (err) => console.warn("Team members sync err:", err)
+        ),
+        subscribeToAiKnowledge((live) => setAiKnowledge(live))
+      );
+    }, 900);
 
     const isValidRegistrationPayload = (val: unknown): val is EsportRegistration => {
       if (!val || typeof val !== "object" || Array.isArray(val)) return false;
@@ -595,24 +591,15 @@ export default function App() {
     window.addEventListener("hg:esport-event", handleEsportEvent);
 
     return () => {
+      isUnmounted = true;
+      window.clearTimeout(batch2Timer);
+      window.clearTimeout(batch3Timer);
       unsubProducts();
       unsubInfo();
-      unsubRepairs();
-      unsubEvents();
-      unsubTournaments();
-      unsubCustomTabs();
       unsubHome();
-      unsubActivities();
-      unsubActivitiesBanner();
-      unsubHgEvents();
-      unsubVenuePhotos();
-      unsubTeamMembers();
+      unsubCustomTabs();
       unsubAiConfig();
-      unsubAiKnowledge();
-      unsubAiConversations();
-      unsubAiCampaigns();
-      unsubAiRoles();
-      unsubEsportRegs();
+      secondaryUnsubs.forEach((fn) => fn());
       if (bc) {
         try { bc.close(); } catch { /* ignore */ }
       }
@@ -620,6 +607,19 @@ export default function App() {
       window.removeEventListener("hg:esport-event", handleEsportEvent);
     };
   }, []);
+
+  // Admin-only AI Center collections (do not fetch on public storefront boot)
+  useEffect(() => {
+    if (!isAdmin) return;
+    const unsubAiConversations = subscribeToAiConversations((live) => setAiConversations(live));
+    const unsubAiCampaigns = subscribeToAiCampaigns((live) => setAiCampaigns(live));
+    const unsubAiRoles = subscribeToAiRoles((live) => setAiRoles(live));
+    return () => {
+      unsubAiConversations();
+      unsubAiCampaigns();
+      unsubAiRoles();
+    };
+  }, [isAdmin]);
 
   // Cart operations
   const handleAddToCart = (product: Product, quantity: number = 1) => {

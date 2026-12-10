@@ -115,6 +115,7 @@ import {
   getTournamentShareUrl,
   mergeLicenseWithRankingPoints,
   syncLicensesWithRankings,
+  normalizeGamerTagKey,
 } from "../services/esportService";
 import { sfx } from "../services/soundEffects";
 import { compressImage } from "../services/storage";
@@ -456,10 +457,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     validatedRegs.forEach((reg) => {
       reconciledRegIdsRef.current.add(reg.id);
 
+      const regTagKey = normalizeGamerTagKey(reg.gamerTag);
       const match = currentLicenses.find((l) => {
         if (reg.licenseId && l.id === reg.licenseId) return true;
         if (l.playerId && reg.playerId && String(l.playerId).trim() === String(reg.playerId).trim()) return true;
-        if (l.gamerTag && reg.gamerTag && String(l.gamerTag).trim().toLowerCase() === String(reg.gamerTag).trim().toLowerCase()) return true;
+        const lTagKey = normalizeGamerTagKey(l.gamerTag);
+        if (lTagKey && regTagKey && lTagKey === regTagKey) return true;
         return false;
       });
 
@@ -767,7 +770,7 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     if (!file) return;
     setUploadingPartnerIdx(slotIdx);
     try {
-      const dataUri = await compressLogoPreservingAlpha(file, 260);
+      const dataUri = await compressLogoPreservingAlpha(file, 480);
       setModalPartnerLogos((prev) => {
         const next: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] = [
           { ...prev[0] },
@@ -1161,11 +1164,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
     sfx.playClick();
 
     // 1. Resolve or create official license first
+    const regTagKey = normalizeGamerTagKey(reg.gamerTag);
     let existingLic = licenses.find(
       (l) =>
         (reg.licenseId && l.id === reg.licenseId) ||
         (l.playerId && reg.playerId && String(l.playerId).trim() === String(reg.playerId).trim()) ||
-        (l.gamerTag && reg.gamerTag && String(l.gamerTag).trim().toLowerCase() === String(reg.gamerTag).trim().toLowerCase())
+        (regTagKey && normalizeGamerTagKey(l.gamerTag) === regTagKey)
     );
 
     if (!existingLic) {
@@ -1430,11 +1434,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
 
     // 2. Synchronize license if exists or emit if status is validée
     let updatedLics = [...licenses];
+    const oldTagKey = normalizeGamerTagKey(oldTag);
     const licIndex = updatedLics.findIndex(
       (l) =>
         (oldLicenseId && l.id === oldLicenseId) ||
         (oldPlayerId && l.playerId === oldPlayerId) ||
-        (l.gamerTag && oldTag && String(l.gamerTag).trim().toLowerCase() === String(oldTag).trim().toLowerCase())
+        (oldTagKey && normalizeGamerTagKey(l.gamerTag) === oldTagKey)
     );
 
     if (licIndex !== -1) {
@@ -5395,12 +5400,12 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                         )}
                       </div>
 
-                      <div className="h-20 rounded-xl border border-dashed border-white/15 bg-white/95 p-2 flex items-center justify-center overflow-hidden">
+                      <div className="h-20 rounded-xl border border-dashed border-white/15 bg-black/30 flex items-center justify-center overflow-hidden">
                         {slot.logoUrl ? (
                           <img
                             src={slot.logoUrl}
                             alt={slot.name || `Partenaire ${idx + 1}`}
-                            className="max-h-14 max-w-full object-contain"
+                            className="block h-full w-full object-cover"
                           />
                         ) : (
                           <span className="font-['JetBrains_Mono'] text-[10px] text-slate-400 text-center">

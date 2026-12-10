@@ -72,7 +72,7 @@ function getServerFirestore(): Firestore | null {
     try {
       serverDb = initializeClientFirestore(
         fbApp,
-        { experimentalForceLongPolling: true },
+        { ignoreUndefinedProperties: true },
         databaseId
       );
     } catch {

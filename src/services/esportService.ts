@@ -387,6 +387,108 @@ export function saveEsportRegistrations(regs: EsportRegistration[]): boolean {
   return safeWriteEsportArray(REGISTRATIONS_KEY, cleaned);
 }
 
+function normalizeLegacyGameLabel(name?: string | null): string {
+  const trimmed = String(name || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase() === "autre jeu") {
+    return "Demon Slayer Hinokami Chronicle 2";
+  }
+  return trimmed;
+}
+
+export function normalizeGamerTagKey(tag?: string | null): string {
+  return String(tag || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function scoreLicenseCompleteness(lic: EsportLicense): number {
+  const catPtsSum = lic.categoryPoints
+    ? Object.values(lic.categoryPoints).reduce((s, n) => s + (Number(n) || 0), 0)
+    : 0;
+  const pts = Math.max(Number(lic.totalPoints) || 0, catPtsSum);
+  return (
+    pts * 100 +
+    (lic.photoUrl ? 25 : 0) +
+    (Array.isArray(lic.gameSpecialties) ? lic.gameSpecialties.length * 5 : 0) +
+    (lic.fullName && lic.fullName.length > 3 ? 10 : 0)
+  );
+}
+
+export function deduplicateLicenses(lics: EsportLicense[]): EsportLicense[] {
+  const byKey = new Map<string, EsportLicense>();
+
+  for (const rawItem of lics) {
+    if (!rawItem || typeof rawItem !== "object" || !rawItem.id) continue;
+    const rawCats: Record<string, number> = {};
+    if (rawItem.categoryPoints && typeof rawItem.categoryPoints === "object") {
+      Object.entries(rawItem.categoryPoints).forEach(([k, v]) => {
+        const cleanKey = normalizeLegacyGameLabel(k);
+        if (cleanKey) {
+          rawCats[cleanKey] = Math.max(Number(rawCats[cleanKey]) || 0, Number(v) || 0);
+        }
+      });
+    }
+    const raw: EsportLicense = {
+      ...rawItem,
+      gameSpecialties: Array.from(
+        new Set(
+          (Array.isArray(rawItem.gameSpecialties) ? rawItem.gameSpecialties : [])
+            .map((s) => normalizeLegacyGameLabel(s))
+            .filter(Boolean)
+        )
+      ),
+      categoryPoints: rawCats,
+    };
+
+    const tagKey = normalizeGamerTagKey(raw.gamerTag);
+    const key = tagKey ? `tag:${tagKey}` : `id:${raw.id}`;
+    const existing = byKey.get(key);
+
+    if (!existing) {
+      byKey.set(key, raw);
+      continue;
+    }
+
+    const keepExisting = scoreLicenseCompleteness(existing) >= scoreLicenseCompleteness(raw);
+    const primary = keepExisting ? existing : raw;
+    const secondary = keepExisting ? raw : existing;
+
+    const mergedSpecs = Array.from(
+      new Set([
+        ...(Array.isArray(primary.gameSpecialties) ? primary.gameSpecialties : []),
+        ...(Array.isArray(secondary.gameSpecialties) ? secondary.gameSpecialties : []),
+      ].filter(Boolean))
+    );
+
+    const mergedCats: Record<string, number> = { ...(secondary.categoryPoints || {}) };
+    if (primary.categoryPoints) {
+      Object.entries(primary.categoryPoints).forEach(([cat, val]) => {
+        mergedCats[cat] = Math.max(Number(mergedCats[cat]) || 0, Number(val) || 0);
+      });
+    }
+
+    const mergedTotal =
+      Object.keys(mergedCats).length > 0
+        ? Object.values(mergedCats).reduce((s, n) => s + (Number(n) || 0), 0)
+        : Math.max(Number(primary.totalPoints) || 0, Number(secondary.totalPoints) || 0);
+
+    byKey.set(key, {
+      ...secondary,
+      ...primary,
+      id: primary.id,
+      photoUrl: primary.photoUrl || secondary.photoUrl || "",
+      gameSpecialties: mergedSpecs,
+      categoryPoints: mergedCats,
+      totalPoints: mergedTotal,
+    });
+  }
+
+  return Array.from(byKey.values());
+}
+
 export function loadEsportLicenses(): EsportLicense[] {
   if (memLicenses !== null) return memLicenses;
   try {
@@ -397,14 +499,16 @@ export function loadEsportLicenses(): EsportLicense[] {
     }
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed) ? parsed : [];
-    const cleaned: EsportLicense[] = list
-      .filter((l): l is EsportLicense => Boolean(l && typeof l === "object" && l.id))
-      .map((l) => ({
-        ...l,
-        status: l.status || "Active",
-        gamerTag: l.gamerTag || "Joueur",
-        fullName: l.fullName || l.gamerTag || "Joueur",
-      }));
+    const cleaned: EsportLicense[] = deduplicateLicenses(
+      list
+        .filter((l): l is EsportLicense => Boolean(l && typeof l === "object" && l.id))
+        .map((l) => ({
+          ...l,
+          status: l.status || "Active",
+          gamerTag: l.gamerTag || "Joueur",
+          fullName: l.fullName || l.gamerTag || "Joueur",
+        }))
+    );
     memLicenses = cleaned;
     return cleaned;
   } catch {
@@ -413,8 +517,10 @@ export function loadEsportLicenses(): EsportLicense[] {
 }
 
 export function saveEsportLicenses(lics: EsportLicense[]): boolean {
-  const cleaned = (Array.isArray(lics) ? lics : []).filter(
-    (l): l is EsportLicense => Boolean(l && typeof l === "object" && l.id)
+  const cleaned = deduplicateLicenses(
+    (Array.isArray(lics) ? lics : []).filter(
+      (l): l is EsportLicense => Boolean(l && typeof l === "object" && l.id)
+    )
   );
   memLicenses = cleaned;
   return safeWriteEsportArray(LICENSES_KEY, cleaned);
@@ -1210,16 +1316,19 @@ export function subscribeToEsportLicenses(
         cloudItems.push({ ...(d.data() as EsportLicense), id: d.id });
       });
 
-      // Smart merge: never discard locally issued licenses
-      const localItems = loadEsportLicenses();
-      const map = new Map<string, EsportLicense>();
-      localItems.forEach((l) => map.set(l.id, l));
-      cloudItems.forEach((l) => {
-        const existing = map.get(l.id);
-        map.set(l.id, { ...(existing || {}), ...l });
-      });
+      // Smart merge: prefer Firestore source of truth when available and deduplicate by gamerTag
+      if (cloudItems.length > 0) {
+        const cloudTagKeys = new Set(
+          cloudItems.map((l) => normalizeGamerTagKey(l.gamerTag)).filter(Boolean)
+        );
+        const localItems = loadEsportLicenses().filter((l) => {
+          const key = normalizeGamerTagKey(l.gamerTag);
+          return !key || !cloudTagKeys.has(key);
+        });
+        return deduplicateLicenses([...cloudItems, ...localItems]);
+      }
 
-      return Array.from(map.values());
+      return deduplicateLicenses(loadEsportLicenses());
     })
     .then((fresh) => {
       saveEsportLicenses(fresh);

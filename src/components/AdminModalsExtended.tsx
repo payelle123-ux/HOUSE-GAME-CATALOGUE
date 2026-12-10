@@ -913,6 +913,7 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
                 <option value="Mortal Kombat 1">Mortal Kombat 1</option>
                 <option value="Street Fighter 6">Street Fighter 6</option>
                 <option value="Call of Duty: Warzone">Call of Duty: Warzone</option>
+                <option value="Demon Slayer Hinokami Chronicle 2">Demon Slayer Hinokami Chronicle 2</option>
                 <option value="Autre jeu">Autre jeu</option>
               </select>
             </div>

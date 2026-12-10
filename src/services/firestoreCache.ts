@@ -83,6 +83,9 @@ class FirestoreCacheManager {
    * Check if Firestore read/general quota is currently in backoff cooldown
    */
   public isQuotaCoolingDown(): boolean {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return true;
+    }
     return Date.now() < this.quotaCooldownUntil;
   }
 

@@ -141,16 +141,22 @@ const TEAM_MEMBERS_COLL = "team_members";
 
 // Non-blocking boot connection verification per Firebase SDK best practices
 async function testFirestoreConnection(): Promise<void> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
   try {
-    await getDocFromServer(doc(db, "test", "connection"));
+    await getDocFromServer(doc(db, SETTINGS_COLL, STORE_DOC_ID));
   } catch (error) {
-    if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration.");
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes("the client is offline") || msg.includes("unavailable") || msg.includes("timeout")) {
+      console.warn("Firestore en mode hors-ligne ou connexion lente — utilisation du cache local.");
     }
   }
 }
 if (typeof window !== "undefined") {
-  void testFirestoreConnection();
+  setTimeout(() => {
+    void testFirestoreConnection();
+  }, 1500);
 }
 
 // Active subscribers registry for local cache broadcasts

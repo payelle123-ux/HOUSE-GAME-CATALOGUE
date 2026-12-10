@@ -182,33 +182,54 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
       ctx.font = "12px sans-serif";
       ctx.fillText(`Émise le : ${license.issuedAt}  •  Expire le : ${license.expiresAt}`, 30, 232);
 
-      // Partner logos strip on exported PNG (larger & crisp)
+      // Partner logos strip on exported PNG (full-bleed, zero white margin)
       if (hasAnyPartner) {
         ctx.fillStyle = "#94A3B8";
         ctx.font = "bold 10px monospace";
-        ctx.fillText("PARTENAIRES OFFICIELS :", 30, 286);
+        ctx.fillText("PARTENAIRES OFFICIELS :", 30, 282);
 
         const loadedImgs = await Promise.all(
           activePartners.slice(0, 3).map((p) => loadImageForCanvas(p.logoUrl))
         );
         let xCursor = 30;
-        const boxW = 132;
-        const boxH = 54;
-        const boxY = 300;
+        const boxW = 136;
+        const boxH = 56;
+        const boxY = 296;
+        const radius = 10;
         loadedImgs.forEach((img, idx) => {
-          ctx.fillStyle = "rgba(255,255,255,0.98)";
-          ctx.fillRect(xCursor, boxY, boxW, boxH);
+          ctx.save();
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(xCursor, boxY, boxW, boxH, radius);
+          } else {
+            ctx.rect(xCursor, boxY, boxW, boxH);
+          }
+          ctx.clip();
+
           if (img && img.width > 0 && img.height > 0) {
-            const pad = 6;
-            const scale = Math.min((boxW - pad * 2) / img.width, (boxH - pad * 2) / img.height);
+            const scale = Math.max(boxW / img.width, boxH / img.height);
             const dw = img.width * scale;
             const dh = img.height * scale;
             ctx.drawImage(img, xCursor + (boxW - dw) / 2, boxY + (boxH - dh) / 2, dw, dh);
           } else {
-            ctx.fillStyle = "#0F172A";
+            ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+            ctx.fillRect(xCursor, boxY, boxW, boxH);
+            ctx.fillStyle = "#E2E8F0";
             ctx.font = "bold 11px sans-serif";
-            ctx.fillText(activePartners[idx]?.name || `Partenaire ${idx + 1}`, xCursor + 10, boxY + 31);
+            ctx.fillText(activePartners[idx]?.name || `Partenaire ${idx + 1}`, xCursor + 10, boxY + 32);
           }
+          ctx.restore();
+
+          ctx.strokeStyle = "rgba(255,255,255,0.18)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(xCursor, boxY, boxW, boxH, radius);
+          } else {
+            ctx.rect(xCursor, boxY, boxW, boxH);
+          }
+          ctx.stroke();
+
           xCursor += boxW + 14;
         });
       }
@@ -455,12 +476,12 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
                   <div
                     key={idx}
                     title={partner.name || `Partenaire ${idx + 1}`}
-                    className="h-12 rounded-xl bg-white border border-white/70 px-2 py-1 flex items-center justify-center shadow-[0_3px_12px_rgba(0,0,0,0.4)] overflow-hidden"
+                    className="h-14 w-full rounded-xl border border-white/15 bg-transparent shadow-[0_3px_12px_rgba(0,0,0,0.45)] overflow-hidden"
                   >
                     <img
                       src={partner.logoUrl}
                       alt={partner.name || `Logo partenaire ${idx + 1}`}
-                      className="max-h-9 w-full object-contain"
+                      className="block h-full w-full object-cover"
                     />
                   </div>
                 ) : onManagePartners ? (
@@ -471,7 +492,7 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
                       e.stopPropagation();
                       onManagePartners();
                     }}
-                    className="h-12 rounded-xl border border-dashed border-white/20 bg-white/[0.04] hover:border-emerald-400/50 hover:bg-emerald-500/10 flex items-center justify-center gap-1 font-['JetBrains_Mono'] text-[9px] text-slate-300 hover:text-emerald-300 transition"
+                    className="h-14 w-full rounded-xl border border-dashed border-white/20 bg-white/[0.04] hover:border-emerald-400/50 hover:bg-emerald-500/10 flex items-center justify-center gap-1 font-['JetBrains_Mono'] text-[9px] text-slate-300 hover:text-emerald-300 transition"
                   >
                     <Plus size={11} />
                     <span>Logo {idx + 1}</span>
@@ -479,7 +500,7 @@ export const EsportDigitalLicenseCard: React.FC<EsportDigitalLicenseCardProps> =
                 ) : (
                   <div
                     key={idx}
-                    className="h-12 rounded-xl border border-white/5 bg-white/[0.02] flex items-center justify-center font-['JetBrains_Mono'] text-[9px] text-slate-600"
+                    className="h-14 w-full rounded-xl border border-white/5 bg-white/[0.02] flex items-center justify-center font-['JetBrains_Mono'] text-[9px] text-slate-600"
                   >
                     •
                   </div>
