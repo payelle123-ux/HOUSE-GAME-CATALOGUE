@@ -160,5 +160,31 @@ service cloud.firestore {
         && request.resource.data.active is bool;
       allow delete: if isValidAiDocId(roleId);
     }
+
+    function isValidAnalyticsDocId(docId) {
+      return docId is string && (docId == 'global' || docId.matches('^daily_[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+
+    function isValidSiteAnalytics(data, docId) {
+      return data.keys().hasAll(['id', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'type', 'date', 'totalVisits', 'visits', 'uniqueVisitors', 'pageViews', 'tabViews', 'lastVisitAt', 'updatedAt'])
+        && data.id == docId
+        && data.updatedAt is number
+        && (!('type' in data) || data.type in ['global', 'daily'])
+        && (!('date' in data) || (data.date is string && data.date.size() <= 16))
+        && (!('totalVisits' in data) || (data.totalVisits is number && data.totalVisits >= 0))
+        && (!('visits' in data) || (data.visits is number && data.visits >= 0))
+        && (!('uniqueVisitors' in data) || (data.uniqueVisitors is number && data.uniqueVisitors >= 0))
+        && (!('pageViews' in data) || (data.pageViews is number && data.pageViews >= 0))
+        && (!('lastVisitAt' in data) || (data.lastVisitAt is number && data.lastVisitAt >= 0))
+        && (!('tabViews' in data) || (data.tabViews is map && data.tabViews.size() <= 40));
+    }
+
+    // HOUSE GAME ANALYTICS: Aggregated site visits & section statistics
+    match /site_analytics/{docId} {
+      allow read: if true;
+      allow create, update: if isValidAnalyticsDocId(docId) && isValidSiteAnalytics(request.resource.data, docId);
+      allow delete: if false;
+    }
   }
 }

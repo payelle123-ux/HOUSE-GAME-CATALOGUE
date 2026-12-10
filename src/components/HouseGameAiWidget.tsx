@@ -53,33 +53,42 @@ const TAB_LABELS: Record<string, string> = {
   campus: "HG Campus",
   service: "HG Service & Réparation",
   esport: "Arène E-Sport",
+  blog: "Actualités",
 };
+
+const QUICK_NAV_SHORTCUTS: Array<{ id: NavTabId; label: string }> = [
+  { id: "activities", label: "Nos Activités" },
+  { id: "service", label: "HG Service" },
+  { id: "shop", label: "Boutique" },
+  { id: "esport", label: "ESPORT" },
+  { id: "events", label: "HG Event" },
+];
 
 const QUICK_PROMPTS = [
   {
-    icon: ShoppingBag,
-    label: "Boutique & Prix",
-    query: "Quels produits, consoles ou accessoires avez-vous en boutique et à quels prix ?",
-  },
-  {
-    icon: Trophy,
-    label: "Tournois & Classements",
-    query: "Quels sont les prochains tournois e-sport et comment s'inscrire ?",
+    icon: Sparkles,
+    label: "Nos Activités",
+    query: "Quelles sont toutes les activités proposées sur place chez HOUSE GAME ?",
   },
   {
     icon: Wrench,
-    label: "Réparation Atelier",
-    query: "Quels services de réparation proposez-vous pour manettes et consoles ?",
+    label: "Services & Réparation",
+    query: "Quels services proposez-vous dans l'atelier HG Service (réparation, diagnostic, abonnements) ?",
+  },
+  {
+    icon: ShoppingBag,
+    label: "Boutique Gaming",
+    query: "Où voir vos consoles, manettes et jeux vidéo disponibles en boutique et à quels prix ?",
+  },
+  {
+    icon: Trophy,
+    label: "Arène E-Sport",
+    query: "Comment fonctionne l'onglet E-Sport, l'ESPORT LEAGUE 2026-2027 et les inscriptions ?",
   },
   {
     icon: Compass,
-    label: "Horaires & Localisation",
-    query: "Où êtes-vous situés et quels sont vos horaires d'ouverture ?",
-  },
-  {
-    icon: MessageCircle,
-    label: "Commander / Aide",
-    query: "Comment passer une commande ou contacter un conseiller humain ?",
+    label: "Me guider sur le site",
+    query: "Peux-tu m'orienter sur les rubriques du site et me donner votre adresse et vos horaires ?",
   },
 ];
 
@@ -198,10 +207,17 @@ export const HouseGameAiWidget: React.FC<HouseGameAiWidgetProps> = ({
 
   const [messages, setMessages] = useState<AiChatMessage[]>(() => [buildWelcomeMsg()]);
   const hydratedConvRef = useRef<string | null>(null);
-  const firstVisitTriggeredRef = useRef(false);
   const pendingGestureUnlockRef = useRef<(() => void) | null>(null);
   const speechTokenRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const navigateAndRevealTab = (tabId: NavTabId) => {
+    sfx.playClick();
+    onNavigateTab(tabId);
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setIsMinimized(true);
+    }
+  };
 
   const stopSpeech = () => {
     speechTokenRef.current += 1;
@@ -361,60 +377,12 @@ export const HouseGameAiWidget: React.FC<HouseGameAiWidgetProps> = ({
     });
   }, [effectiveConfig.welcomeMessage]);
 
-  // First-visit automatic presentation + spoken welcome once PageLoader finishes
+  // Clean non-intrusive teaser welcome (no forced modal popup or blocked audio autoplay)
   useEffect(() => {
-    if (!effectiveConfig.enabled || firstVisitTriggeredRef.current) return;
-    if (currentTab === "ai-center") return;
-
-    let alreadyWelcomed = false;
     try {
-      alreadyWelcomed = localStorage.getItem(FIRST_VISIT_WELCOMED_KEY) === "true";
+      localStorage.setItem(FIRST_VISIT_WELCOMED_KEY, "true");
     } catch {}
-    if (alreadyWelcomed) return;
-
-    firstVisitTriggeredRef.current = true;
-    let cancelled = false;
-    let pollCount = 0;
-
-    const triggerFirstVisitWelcome = () => {
-      if (cancelled) return;
-      try {
-        localStorage.setItem(FIRST_VISIT_WELCOMED_KEY, "true");
-        sessionStorage.setItem("hg_ai_teaser_dismissed", "true");
-      } catch {}
-      setShowTeaser(false);
-      setIsOpen(true);
-      setIsMinimized(false);
-      setSpeechEnabled(true);
-      try {
-        localStorage.setItem(VOICE_PREF_KEY, "true");
-      } catch {}
-      speakText(buildPresentationSpeech(), { force: true, registerGestureFallback: true });
-    };
-
-    const waitForBootLoader = () => {
-      if (cancelled) return;
-      pollCount += 1;
-      let bootDone = false;
-      try {
-        bootDone = sessionStorage.getItem("hg_boot_shown") === "true";
-      } catch {
-        bootDone = true;
-      }
-
-      if (bootDone || pollCount >= 10) {
-        setTimeout(triggerFirstVisitWelcome, 500);
-      } else {
-        setTimeout(waitForBootLoader, 250);
-      }
-    };
-
-    const startTimer = setTimeout(waitForBootLoader, 300);
-    return () => {
-      cancelled = true;
-      clearTimeout(startTimer);
-    };
-  }, [effectiveConfig.enabled, currentTab]);
+  }, []);
 
   // Auto-dismiss teaser after 9s and never overlay E-sport registration forms
   useEffect(() => {
@@ -593,11 +561,19 @@ export const HouseGameAiWidget: React.FC<HouseGameAiWidgetProps> = ({
       {/* 1. FLOATING LAUNCHER */}
       <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end">
         {!isOpen && showTeaser && effectiveConfig.enabled && (
-          <div className="relative mb-3 max-w-[270px] sm:max-w-[320px] animate-fadeIn">
-            <div className="flex items-center gap-2.5 rounded-2xl border border-[#3E9BFF]/40 bg-[#0B101B]/95 px-3.5 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.55)] backdrop-blur-md">
+          <div className="relative mb-3 max-w-[280px] sm:max-w-[330px] animate-fadeIn">
+            <div
+              onClick={() => {
+                sfx.playClick();
+                setIsOpen(true);
+                setIsMinimized(false);
+                setShowTeaser(false);
+              }}
+              className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-[#3E9BFF]/40 bg-[#0B101B]/95 px-3.5 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.55)] backdrop-blur-md hover:border-[#3E9BFF]"
+            >
               <span className="flex h-2 w-2 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
               <p className="font-['Chakra_Petch'] text-xs text-[#D6DCE6]">
-                Besoin d'aide ? <strong className="text-white">{assistantName}</strong> est en ligne.
+                Infos <strong className="text-white">activités, services</strong> ou guide de visite ?
               </p>
               <button
                 onClick={(e) => {
@@ -704,7 +680,7 @@ export const HouseGameAiWidget: React.FC<HouseGameAiWidgetProps> = ({
                 </div>
                 <p className="truncate font-['JetBrains_Mono'] text-[10px] text-[#7C8798]">
                   {effectiveConfig.enabled
-                    ? "Conseiller officiel HOUSE GAME"
+                    ? "Guide activités, services & visite du site"
                     : "Assistant en pause (Admin)"}
                 </p>
               </div>
@@ -876,12 +852,24 @@ export const HouseGameAiWidget: React.FC<HouseGameAiWidgetProps> = ({
                               </button>
                             )}
 
+                            {msg.id.startsWith("welcome") && (
+                              <div className="w-full flex flex-wrap items-center gap-1.5 pb-1">
+                                {QUICK_NAV_SHORTCUTS.map((nav) => (
+                                  <button
+                                    key={nav.id}
+                                    onClick={() => navigateAndRevealTab(nav.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-[#D6DCE6] transition hover:border-[#3E9BFF]/60 hover:bg-[#3E9BFF]/15 hover:text-white"
+                                  >
+                                    <span>{nav.label}</span>
+                                    <ArrowRight className="h-2.5 w-2.5 text-[#3E9BFF]" />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
                             {msg.suggestedTab && (
                               <button
-                                onClick={() => {
-                                  sfx.playClick();
-                                  onNavigateTab(msg.suggestedTab!);
-                                }}
+                                onClick={() => navigateAndRevealTab(msg.suggestedTab!)}
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#3E9BFF]/50 bg-[#3E9BFF]/15 px-2.5 py-1 font-['JetBrains_Mono'] text-[11px] font-bold text-[#3E9BFF] transition hover:bg-[#3E9BFF] hover:text-white"
                               >
                                 <span>
@@ -993,7 +981,7 @@ export const HouseGameAiWidget: React.FC<HouseGameAiWidgetProps> = ({
                   disabled={!effectiveConfig.enabled}
                   placeholder={
                     effectiveConfig.enabled
-                      ? "Posez votre question (produits, tournois, atelier...)"
+                      ? "Question sur nos activités, services ou pour visiter le site..."
                       : "Assistant désactivé par l'administrateur"
                   }
                   className="flex-1 rounded-xl border border-white/10 bg-[#07090E] px-3 py-2 font-['Chakra_Petch'] text-xs text-white placeholder-slate-500 focus:border-[#3E9BFF] focus:outline-none disabled:opacity-50"

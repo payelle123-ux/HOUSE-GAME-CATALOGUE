@@ -17,6 +17,7 @@ import {
   Swords,
   BookOpen,
   Bot,
+  BarChart3,
 } from "lucide-react";
 import { CustomTab, NavTabId } from "../types";
 import { sfx } from "../services/soundEffects";
@@ -105,6 +106,12 @@ export const Navigation: React.FC<NavigationProps> = ({
             label: "AI CENTER",
             icon: Bot,
             color: "text-cyan-400",
+          },
+          {
+            id: "stats",
+            label: "STATISTIQUES",
+            icon: BarChart3,
+            color: "text-emerald-400",
           },
         ]
       : []),

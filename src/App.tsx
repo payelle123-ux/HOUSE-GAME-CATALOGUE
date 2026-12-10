@@ -142,7 +142,9 @@ import { BlogTab } from "./components/BlogTab";
 import { CustomTabContent } from "./components/CustomTabContent";
 import { HouseGameAiWidget } from "./components/HouseGameAiWidget";
 import { AiCenterTab } from "./components/AiCenterTab";
+import { AdminStatsTab } from "./components/AdminStatsTab";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { trackSiteVisitAndTab } from "./services/analyticsService";
 import {
   applyPageSeo,
   findArticleBySlug,
@@ -291,7 +293,7 @@ export default function App() {
     setIsAdmin(val);
     if (!val) {
       setNewRegAlert(null);
-      setActiveTab((prev) => (prev === "ai-center" ? "home" : prev));
+      setActiveTab((prev) => (prev === "ai-center" || prev === "stats" ? "home" : prev));
     }
     try {
       sessionStorage.removeItem("hg_is_admin");
@@ -620,6 +622,14 @@ export default function App() {
       unsubAiRoles();
     };
   }, [isAdmin]);
+
+  // Lightweight session-deduplicated site visitor & section tracking
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void trackSiteVisitAndTab(activeTab);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [activeTab]);
 
   // Cart operations
   const handleAddToCart = (product: Product, quantity: number = 1) => {
@@ -1685,6 +1695,21 @@ export default function App() {
               activities={activities}
               venuePhotos={venuePhotos}
               teamMembers={teamMembers}
+            />
+          </ErrorBoundary>
+        )}
+
+        {/* TAB 8: STATISTIQUES VISITEURS (Admin Only) */}
+        {isAdmin && activeTab === "stats" && (
+          <ErrorBoundary fallbackTitle="Module Statistiques temporairement indisponible">
+            <AdminStatsTab
+              isAdmin={isAdmin}
+              products={products}
+              tournaments={tournaments}
+              registrations={esportRegistrations}
+              repairServices={repairServices}
+              events={events}
+              aiConversations={aiConversations}
             />
           </ErrorBoundary>
         )}

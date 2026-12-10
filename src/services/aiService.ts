@@ -30,7 +30,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   enabled: true,
   assistantName: "HOUSE GAME AI",
   welcomeMessage:
-    "Bienvenue sur le site officiel de **HOUSE GAME** ! Je suis **HOUSE GAME AI**, votre assistant virtuel dédié.\n\nVoici tout ce que vous pouvez découvrir sur notre plateforme :\n• **Boutique** : Consoles, manettes, jeux vidéo et accessoires gaming avec commande rapide WhatsApp\n• **HG Service** : Atelier de réparation express et maintenance consoles & manettes\n• **Nos Activités & HG Event** : Salles gaming next-gen, VR, soirées et événements officiels\n• **Arène E-Sport** : Tournois, inscriptions en ligne et classements automatiques\n• **HG Campus & Qui sommes-nous** : Formations numériques, nos espaces et notre équipe\n\nPosez-moi votre question ou cliquez sur une suggestion ci-dessous !",
+    "Bienvenue sur le site officiel de **HOUSE GAME** ! Je suis votre guide pour vous renseigner sur **nos activités et services** et vous **orienter durant votre visite** :\n\n• **Nos Activités** : Salle gaming next-gen (PS5, Xbox), VR, rétro gaming, Just Dance et coworking\n• **HG Service** : Atelier de réparation express consoles & manettes, diagnostic et abonnements\n• **Boutique** : Consoles, manettes, jeux vidéo et accessoires avec commande WhatsApp\n• **HG Event & HG Campus** : Événements gaming et formations numériques\n• **Arène E-Sport** : ESPORT LEAGUE 2026-2027, inscriptions et classements\n\nPosez-moi votre question ou choisissez une rubrique pour explorer le site !",
   personalityTone: "dynamique_pro",
   fallbackWhatsappMessage:
     "Cette information précise n'est pas encore renseignée dans notre base officielle. Tu peux contacter directement notre équipe sur WhatsApp pour une réponse immédiate !",

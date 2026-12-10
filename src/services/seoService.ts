@@ -26,6 +26,7 @@ export const TAB_CLEAN_PATHS: Record<string, string> = {
   esport: "/esport",
   blog: "/actualites",
   "ai-center": "/ai-center",
+  stats: "/statistiques",
 };
 
 export function slugify(input: string): string {
@@ -119,6 +120,7 @@ export function parseRouteFromLocation(): ParsedRoute {
       "/actualites": "blog",
       "/blog": "blog",
       "/ai-center": "ai-center",
+      "/statistiques": "stats",
     };
 
     if (tournamentParam || hash.includes("tournament")) {
@@ -439,6 +441,10 @@ export function applyPageSeo(params: ApplySeoParams) {
   } else if (activeTab === "ai-center") {
     title = "Administration IA | HOUSE GAME";
     description = "Console d'administration HOUSE GAME AI.";
+    robots = "noindex, nofollow";
+  } else if (activeTab === "stats") {
+    title = "Statistiques Visiteurs | HOUSE GAME";
+    description = "Tableau de bord audience et statistiques HOUSE GAME.";
     robots = "noindex, nofollow";
   } else if (customTabTitle) {
     title = `${customTabTitle} | HOUSE GAME Cameroun`;

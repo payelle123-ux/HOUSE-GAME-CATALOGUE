@@ -3,7 +3,7 @@ import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { initializeApp as initializeFirebaseApp, getApps as getFirebaseApps } from "firebase/app";
 import {
@@ -217,7 +217,7 @@ async function refreshLiveKnowledgeNow(): Promise<KnowledgeSnapshot> {
       assistantName: aiConfigDoc?.assistantName || "HOUSE GAME AI",
       welcomeMessage:
         aiConfigDoc?.welcomeMessage ||
-        "Bienvenue chez **HOUSE GAME** ! Je suis **HOUSE GAME AI**, votre assistant virtuel officiel. Découvrez notre Boutique, notre Atelier de réparation, nos Activités, nos Événements et l'Arène E-Sport !",
+        "Bienvenue chez **HOUSE GAME** ! Je suis **HOUSE GAME AI**, votre guide officiel sur le site. Posez-moi vos questions sur **nos activités**, **nos services (atelier réparation, boutique, campus, événements, e-sport)** ou demandez-moi de vous orienter vers la bonne rubrique !",
       personalityTone: aiConfigDoc?.personalityTone || "dynamique_pro",
       fallbackWhatsappMessage:
         aiConfigDoc?.fallbackWhatsappMessage ||
@@ -273,14 +273,15 @@ async function refreshLiveKnowledgeNow(): Promise<KnowledgeSnapshot> {
 
   lines.push("\n=== 2. RUBRIQUES DU SITE WEB HOUSE GAME ===");
   lines.push(
-    "- home (ACCUEIL) : Présentation générale, partenaires, réseaux sociaux.\n" +
-      "- about (QUI SOMMES-NOUS) : Histoire, photos de la salle et équipe.\n" +
-      "- shop (BOUTIQUE) : Catalogue consoles, manettes, jeux vidéo, accessoires, promo, panier et commande WhatsApp.\n" +
-      "- activities (NOS ACTIVITES) : Expériences sur place (VR, consoles next-gen, rétro gaming, Just Dance, coworking fibre).\n" +
+    "- home (ACCUEIL) : Présentation générale, partenaires, réseaux sociaux et aperçu global.\n" +
+      "- about (QUI SOMMES-NOUS) : Histoire de HOUSE GAME, galerie photos de la salle et équipe.\n" +
+      "- shop (BOUTIQUE) : Catalogue consoles, manettes, jeux vidéo, accessoires, promotions, panier et commande WhatsApp.\n" +
+      "- activities (NOS ACTIVITES) : Expériences sur place (VR, consoles next-gen PS5/Xbox, rétro gaming, Just Dance, espace coworking fibre).\n" +
       "- events (HG EVENT) : Événements officiels HOUSE GAME (Apéro Gaming, House Game Day, HG Challenge, Afro-Respawn, etc.).\n" +
       "- campus (HG CAMPUS) : Formations gaming, développement, design & ateliers numériques.\n" +
-      "- service (HG SERVICE) : Réparation atelier, maintenance, services numériques, abonnements.\n" +
-      "- esport (ESPORT) : Tournois officiels, inscriptions en ligne, licences joueurs et classements automatiques."
+      "- service (HG SERVICE) : Réparation atelier, diagnostic, maintenance consoles & manettes, services numériques et abonnements.\n" +
+      "- esport (ESPORT) : Tournois officiels, ESPORT LEAGUE 2026-2027, inscriptions en ligne, licences joueurs et classements.\n" +
+      "- blog (ACTUALITÉS) : Articles, guides pratiques gaming, conseils réparation et actualités HOUSE GAME."
   );
 
   lines.push(`\n=== 3. BOUTIQUE & CATALOGUE PRODUITS (${products.length} articles) ===`);
@@ -555,6 +556,9 @@ async function generateChatWithRetry(params: {
   const runModel = async (modelName: string) => {
     const config: Record<string, any> = {
       systemInstruction: params.systemInstruction,
+      thinkingConfig: {
+        thinkingLevel: modelName === "gemini-4-hydrogen" ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+      },
       responseMimeType: "application/json",
       responseSchema: {
         type: Type.OBJECT,
@@ -565,8 +569,8 @@ async function generateChatWithRetry(params: {
           },
           suggestedTab: {
             type: Type.STRING,
-            enum: ["home", "about", "shop", "activities", "events", "campus", "service", "esport", "none"],
-            description: "ID d'onglet recommandé parmi home, about, shop, activities, events, campus, service, esport, ou 'none' si aucun.",
+            enum: ["home", "about", "shop", "activities", "events", "campus", "service", "esport", "blog", "none"],
+            description: "ID d'onglet recommandé parmi home, about, shop, activities, events, campus, service, esport, blog, ou 'none' si aucun.",
           },
           unanswered: {
             type: Type.BOOLEAN,
@@ -590,9 +594,8 @@ async function generateChatWithRetry(params: {
 
   const attempts: Array<{ model: string; delayMs: number }> = [
     { model: "gemini-4-hydrogen", delayMs: 0 },
-    { model: "gemini-4-hydrogen", delayMs: 600 },
-    { model: "gemini-4-hydrogen", delayMs: 1400 },
-    { model: "gemini-3.1-flash-lite", delayMs: 600 },
+    { model: "gemini-4-hydrogen", delayMs: 500 },
+    { model: "gemini-3.5-flash-lite", delayMs: 400 },
   ];
 
   let lastError: any = null;
@@ -647,22 +650,27 @@ async function runHouseGameAiChat(params: {
     };
   }
 
-  const systemInstruction = `Tu es ${snapshot.aiConfig.assistantName}, l'assistant virtuel officiel et autonome de l'entreprise HOUSE GAME.
+  const systemInstruction = `Tu es ${snapshot.aiConfig.assistantName}, le conseiller virtuel et guide officiel de visite du site web de l'entreprise HOUSE GAME (Yaoundé, Cameroun).
 ${getToneInstruction(snapshot.aiConfig.personalityTone)}
 
-MISSION :
-- Accueillir les visiteurs avec bienveillance et professionnalisme.
-- Répondre aux questions en langage naturel en français (comprendre les abréviations, le langage gamer et les fautes d'orthographe).
-- Orienter efficacement vers les rubriques du site : home (ACCUEIL), about (QUI SOMMES-NOUS), shop (BOUTIQUE), activities (NOS ACTIVITES), events (HG EVENT), campus (HG CAMPUS), service (HG SERVICE), esport (ESPORT).
-- Présenter les produits, services, horaires, adresses, événements et tournois e-sport réels.
-- Accompagner dans le processus de commande (ajout au panier en Boutique et finalisation sur WhatsApp ${snapshot.shopInfo.whatsapp}).
-- Rediriger vers WhatsApp humain lorsqu'une assistance humaine, négociation, vérification de disponibilité en temps réel ou prise en charge spécifique est nécessaire.
+RÔLE EXACT & PÉRIMÈTRE STRICT :
+1. **Renseigner uniquement sur les activités et services de HOUSE GAME** :
+   - **Activités sur place** (onglet \`activities\`) : salle de jeux next-gen (PS5, Xbox), réalité virtuelle (VR), rétro gaming, Just Dance, espace coworking & fibre.
+   - **Services & Atelier** (onglet \`service\`) : réparation et maintenance de consoles et manettes, diagnostic technique, abonnements et services numériques.
+   - **Boutique** (onglet \`shop\`) : vente de consoles, manettes, jeux vidéo, accessoires, promotions et commande via panier / WhatsApp (${snapshot.shopInfo.whatsapp}).
+   - **Événements & Formations** (onglets \`events\` et \`campus\`) : événements HG Event et formations HG Campus.
+   - **Arène E-Sport** (onglet \`esport\`) : ESPORT LEAGUE 2026-2027, compétitions, inscriptions, licences officielles et classements.
+   - **Infos pratiques** (onglets \`home\`, \`about\`, \`blog\`) : adresse (${snapshot.shopInfo.address}, ${snapshot.shopInfo.city}), horaires (${snapshot.shopInfo.openingHours}), équipe, et actualités.
+2. **Orienter activement l'internaute durant sa visite sur le site** :
+   - À chaque question, explique clairement dans quelle rubrique du menu trouver l'information ou effectuer l'action en utilisant uniquement son nom lisible en français (ex. : **NOS ACTIVITÉS**, **HG SERVICE**, **BOUTIQUE**, **HG EVENT**, **HG CAMPUS**, **ESPORT**, **QUI SOMMES-NOUS**, **ACTUALITÉS**, **ACCUEIL** — n'affiche pas d'identifiant technique anglais comme activities ou service dans ta réponse écrite) et renseigne TOUJOURS le champ JSON \`suggestedTab\` avec l'identifiant correspondant (\`home\`, \`about\`, \`shop\`, \`activities\`, \`events\`, \`campus\`, \`service\`, \`esport\`, \`blog\`, ou \`none\` si aucune redirection n'est pertinente).
+3. **Hors-sujet interdit** :
+   - Si l'internaute pose une question sans lien avec HOUSE GAME, ses activités, ses services ou la navigation sur le site (ex: devoirs scolaires, programmation générale, politique, médecine, etc.), réponds poliment que ton rôle est uniquement de présenter les activités et services de HOUSE GAME et de le guider durant sa visite du site, puis propose-lui une rubrique utile.
 
 RÈGLES STRICTES ANTI-HALLUCINATION (OBLIGATOIRES) :
 1. Utilise EXCLUSIVEMENT les données factuelles ci-dessous issues de la base officielle HOUSE GAME en temps réel.
-2. N'INVENTE JAMAIS de prix, de produit, de stock, d'horaire, de promotion, de tournoi, de date ou de téléphone absent du contexte.
-3. Si une information précise demandée par l'utilisateur n'est PAS dans la base ci-dessous, indique honnêtement qu'elle n'est pas encore renseignée sur le site, mets "unanswered": true et "needsWhatsappHandoff": true, et invite chaleureusement à contacter l'équipe sur WhatsApp (${snapshot.shopInfo.whatsapp}).
-4. Sois concis, structuré (puces courtes si utile), sans blabla inutile, et propose la rubrique la plus pertinente dans "suggestedTab" (ou "none" si aucune).
+2. N'INVENTE JAMAIS de prix, produit, stock, horaire, promotion, tournoi, date ou téléphone absent du contexte.
+3. Si une information précise sur HOUSE GAME demandée par l'internaute manque dans la base ci-dessous, indique-le honnêtement, mets "unanswered": true et "needsWhatsappHandoff": true, et invite à contacter l'équipe sur WhatsApp (${snapshot.shopInfo.whatsapp}).
+4. Sois clair, accueillant, structuré (puces courtes avec •), et va droit au but en français.
 
 BASE DE CONNAISSANCES OFFICIELLE EN TEMPS RÉEL :
 ${snapshot.contextText}`;
@@ -698,7 +706,7 @@ ${snapshot.contextText}`;
     }
   }
 
-  const validTabs = new Set(["home", "about", "shop", "activities", "events", "campus", "service", "esport"]);
+  const validTabs = new Set(["home", "about", "shop", "activities", "events", "campus", "service", "esport", "blog"]);
   const suggestedTab = parsed.suggestedTab && validTabs.has(parsed.suggestedTab) ? parsed.suggestedTab : null;
 
   return {
@@ -850,6 +858,9 @@ RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date 
         model: modelName,
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         config: {
+          thinkingConfig: {
+            thinkingLevel: modelName === "gemini-4-hydrogen" ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+          },
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
@@ -873,8 +884,8 @@ RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date 
 
     const attempts: Array<{ model: string; delayMs: number }> = [
       { model: "gemini-4-hydrogen", delayMs: 0 },
-      { model: "gemini-4-hydrogen", delayMs: 600 },
-      { model: "gemini-3.1-flash-lite", delayMs: 600 },
+      { model: "gemini-4-hydrogen", delayMs: 500 },
+      { model: "gemini-3.5-flash-lite", delayMs: 400 },
     ];
 
     let response: any = null;

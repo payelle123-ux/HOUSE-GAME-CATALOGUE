@@ -362,6 +362,7 @@ export type NavTabId =
   | "esport"
   | "blog"
   | "ai-center"
+  | "stats"
   | string;
 
 export interface TickerItem {
@@ -520,4 +521,33 @@ export interface AiAdminRoleAssignment {
   active: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface SiteGlobalStats {
+  id: string;
+  type: "global";
+  totalVisits: number;
+  uniqueVisitors: number;
+  pageViews: number;
+  tabViews: Record<string, number>;
+  lastVisitAt: number;
+  updatedAt: number;
+}
+
+export interface SiteDailyStats {
+  id: string; // e.g. "daily_2026-12-09"
+  type: "daily";
+  date: string; // "YYYY-MM-DD"
+  visits: number;
+  uniqueVisitors: number;
+  pageViews: number;
+  tabViews: Record<string, number>;
+  updatedAt: number;
+}
+
+export interface SiteAnalyticsSnapshot {
+  global: SiteGlobalStats;
+  daily: SiteDailyStats[];
+  fetchedAt: number;
+  fromFallback?: boolean;
 }

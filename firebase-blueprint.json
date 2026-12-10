@@ -348,6 +348,24 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "SiteAnalyticsDoc": {
+      "title": "SiteAnalyticsDoc",
+      "description": "Aggregated global and daily visitor statistics for HOUSE GAME",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "enum": ["global", "daily"] },
+        "date": { "type": "string" },
+        "totalVisits": { "type": "number" },
+        "visits": { "type": "number" },
+        "uniqueVisitors": { "type": "number" },
+        "pageViews": { "type": "number" },
+        "tabViews": { "type": "object" },
+        "lastVisitAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "updatedAt"]
     }
   },
   "firestore": {
@@ -422,6 +440,10 @@
     "/ai_roles/{roleId}": {
       "entity": "AiAdminRoleAssignment",
       "description": "Admin role permissions for HOUSE GAME AI CENTER"
+    },
+    "/site_analytics/{docId}": {
+      "entity": "SiteAnalyticsDoc",
+      "description": "Aggregated site visitor counts, unique visitors, and section views"
     }
   }
 }
