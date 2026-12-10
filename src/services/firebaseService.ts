@@ -139,14 +139,22 @@ const HG_EVENTS_DOC_ID = "hg_events_official";
 const VENUE_PHOTOS_COLL = "venue_photos";
 const TEAM_MEMBERS_COLL = "team_members";
 
-// Non-blocking boot connection verification per Firebase SDK best practices
+// Non-blocking boot connection verification (skipped if cache is fresh or quota cooling down)
 async function testFirestoreConnection(): Promise<void> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
+  if (firestoreCache.isQuotaCoolingDown()) {
+    return;
+  }
+  const cachedInfo = firestoreCache.get<ShopInfo>("shop_info", "hg_shopinfo_v3", DEFAULT_TTLS.SHOP_INFO);
+  if (cachedInfo?.isFresh) {
     return;
   }
   try {
     await getDocFromServer(doc(db, SETTINGS_COLL, STORE_DOC_ID));
   } catch (error) {
+    firestoreCache.isQuotaError(error, "read");
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (msg.includes("the client is offline") || msg.includes("unavailable") || msg.includes("timeout")) {
       console.warn("Firestore en mode hors-ligne ou connexion lente — utilisation du cache local.");
@@ -156,7 +164,7 @@ async function testFirestoreConnection(): Promise<void> {
 if (typeof window !== "undefined") {
   setTimeout(() => {
     void testFirestoreConnection();
-  }, 1500);
+  }, 2500);
 }
 
 // Active subscribers registry for local cache broadcasts

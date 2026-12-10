@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { Suspense, lazy, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   Plus,
   ArrowUpDown,
@@ -113,36 +113,16 @@ import {
   deleteTeamMemberCloud,
 } from "./services/firebaseService";
 
-// UI Components
+// Critical UI Components (loaded immediately)
 import { Header } from "./components/Header";
 import { TickerBanner } from "./components/TickerBanner";
 import { Navigation } from "./components/Navigation";
 import { Hero } from "./components/Hero";
 import { ProductCard } from "./components/ProductCard";
-import { ProductDetailModal } from "./components/ProductDetailModal";
-import { CartDrawer } from "./components/CartDrawer";
-import { LoginModal, ProductFormModal, ShopSettingsModal } from "./components/AdminModal";
 import { Footer } from "./components/Footer";
-import { BoutiqueLegalSection } from "./components/BoutiqueLegalSection";
 import { ScrollToTop } from "./components/ScrollToTop";
-import { PageLoader } from "./components/PageLoader";
 import { ScrollReveal } from "./components/ScrollReveal";
-
-// Tab Views
 import { HomeTab } from "./components/HomeTab";
-import { AboutTab } from "./components/AboutTab";
-import { ActivitiesTab } from "./components/ActivitiesTab";
-import { HgEventTab } from "./components/HgEventTab";
-import { CampusTab } from "./components/CampusTab";
-import { ServiceTab } from "./components/ServiceTab";
-import { RepairTab } from "./components/RepairTab";
-import { EventsTab } from "./components/EventsTab";
-import { EsportTab } from "./components/EsportTab";
-import { BlogTab } from "./components/BlogTab";
-import { CustomTabContent } from "./components/CustomTabContent";
-import { HouseGameAiWidget } from "./components/HouseGameAiWidget";
-import { AiCenterTab } from "./components/AiCenterTab";
-import { AdminStatsTab } from "./components/AdminStatsTab";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { trackSiteVisitAndTab } from "./services/analyticsService";
 import {
@@ -154,15 +134,39 @@ import {
   trackPageView,
 } from "./services/seoService";
 
-// Extended Admin Modals
-import {
-  HomeContentModal,
-  RepairServiceModal,
-  GamingEventModal,
-  TournamentModal,
-  CustomTabModal,
-  CustomTabItemModal,
-} from "./components/AdminModalsExtended";
+// Code-split Secondary Tabs, Widget & Admin Modals (loaded on demand)
+const AboutTab = lazy(() => import("./components/AboutTab").then((m) => ({ default: m.AboutTab })));
+const ActivitiesTab = lazy(() => import("./components/ActivitiesTab").then((m) => ({ default: m.ActivitiesTab })));
+const HgEventTab = lazy(() => import("./components/HgEventTab").then((m) => ({ default: m.HgEventTab })));
+const CampusTab = lazy(() => import("./components/CampusTab").then((m) => ({ default: m.CampusTab })));
+const ServiceTab = lazy(() => import("./components/ServiceTab").then((m) => ({ default: m.ServiceTab })));
+const EsportTab = lazy(() => import("./components/EsportTab").then((m) => ({ default: m.EsportTab })));
+const BlogTab = lazy(() => import("./components/BlogTab").then((m) => ({ default: m.BlogTab })));
+const CustomTabContent = lazy(() => import("./components/CustomTabContent").then((m) => ({ default: m.CustomTabContent })));
+const AiCenterTab = lazy(() => import("./components/AiCenterTab").then((m) => ({ default: m.AiCenterTab })));
+const AdminStatsTab = lazy(() => import("./components/AdminStatsTab").then((m) => ({ default: m.AdminStatsTab })));
+const BoutiqueLegalSection = lazy(() => import("./components/BoutiqueLegalSection").then((m) => ({ default: m.BoutiqueLegalSection })));
+const ProductDetailModal = lazy(() => import("./components/ProductDetailModal").then((m) => ({ default: m.ProductDetailModal })));
+const CartDrawer = lazy(() => import("./components/CartDrawer").then((m) => ({ default: m.CartDrawer })));
+const HouseGameAiWidget = lazy(() => import("./components/HouseGameAiWidget").then((m) => ({ default: m.HouseGameAiWidget })));
+const LoginModal = lazy(() => import("./components/AdminModal").then((m) => ({ default: m.LoginModal })));
+const ProductFormModal = lazy(() => import("./components/AdminModal").then((m) => ({ default: m.ProductFormModal })));
+const ShopSettingsModal = lazy(() => import("./components/AdminModal").then((m) => ({ default: m.ShopSettingsModal })));
+const HomeContentModal = lazy(() => import("./components/AdminModalsExtended").then((m) => ({ default: m.HomeContentModal })));
+const RepairServiceModal = lazy(() => import("./components/AdminModalsExtended").then((m) => ({ default: m.RepairServiceModal })));
+const GamingEventModal = lazy(() => import("./components/AdminModalsExtended").then((m) => ({ default: m.GamingEventModal })));
+const TournamentModal = lazy(() => import("./components/AdminModalsExtended").then((m) => ({ default: m.TournamentModal })));
+const CustomTabModal = lazy(() => import("./components/AdminModalsExtended").then((m) => ({ default: m.CustomTabModal })));
+const CustomTabItemModal = lazy(() => import("./components/AdminModalsExtended").then((m) => ({ default: m.CustomTabItemModal })));
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="flex min-h-[260px] items-center justify-center">
+    <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#12151E]/80 px-4 py-2.5 font-['JetBrains_Mono'] text-xs text-slate-300">
+      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#3E9BFF] border-t-transparent" />
+      <span>Chargement de la section...</span>
+    </div>
+  </div>
+);
 
 const ORDERED_CATEGORIES = [
   "Tous",
@@ -383,12 +387,12 @@ export default function App() {
   const [editingCustomTabItem, setEditingCustomTabItem] = useState<CustomTabItem | null>(null);
   const [itemToDelete, setItemToDelete] = useState<{ tabId: string; itemId: string } | null>(null);
 
-  // Staggered Firestore Subscriptions (prevents 18-query boot storm on WatchStream)
+  const [isAiWidgetReady, setIsAiWidgetReady] = useState(false);
+
+  // Core Boot Subscriptions: keep initial mount ultra-fast (Home, Shop, Info, Custom Tabs only)
   useEffect(() => {
     let isUnmounted = false;
-    const secondaryUnsubs: Array<() => void> = [];
 
-    // Critical Batch 1 (t = 0ms): Storefront core & AI config
     const unsubProducts = subscribeToProducts(
       (live) => {
         setProducts(live);
@@ -418,97 +422,12 @@ export default function App() {
       (err) => console.warn("Custom tabs sync err:", err)
     );
 
-    const unsubAiConfig = subscribeToAiConfig((live) => setAiConfig(live));
-
-    // Batch 2 (t = 400ms): Esport, Events & Repair services
-    const batch2Timer = window.setTimeout(() => {
+    // Defer AI config & widget mounting until after initial paint
+    let unsubAiConfig: (() => void) | null = null;
+    const aiBootTimer = window.setTimeout(() => {
       if (isUnmounted) return;
-      secondaryUnsubs.push(
-        subscribeToTournaments(
-          (live) => setTournaments(live),
-          (err) => console.warn("Tournaments sync err:", err)
-        ),
-        subscribeToEvents(
-          (live) => setEvents(live),
-          (err) => console.warn("Events sync err:", err)
-        ),
-        subscribeToRepairServices(
-          (live) => setRepairServices(live),
-          (err) => console.warn("Repairs sync err:", err)
-        ),
-        subscribeToEsportRegistrations(
-          (liveRegs) => {
-            if (!isInitialMountRef.current) {
-              const incoming = liveRegs.find((r) => !knownRegIdsRef.current.has(r.id));
-              if (incoming && isAdminRef.current) {
-                sfx.playRegistrationAlert();
-                setNewRegAlert(incoming);
-                if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
-                  try {
-                    new Notification("🎮 Nouvelle Inscription HOUSE GAME ESPORT !", {
-                      body: `${incoming.gamerTag} (${incoming.fullName}) s'est inscrit au tournoi « ${incoming.tournamentTitle} ».`,
-                      icon: "/assets/aistudio/hg_logo__1__a3208585.png",
-                    });
-                  } catch (e) {
-                    console.warn("Notification error:", e);
-                  }
-                }
-              }
-            } else {
-              isInitialMountRef.current = false;
-            }
-
-            const cleanRegs = (liveRegs || []).filter(
-              (r): r is EsportRegistration =>
-                Boolean(r && typeof r === "object" && !Array.isArray(r) && r.id && r.tournamentId && r.gamerTag)
-            );
-            cleanRegs.forEach((r) => knownRegIdsRef.current.add(r.id));
-            setEsportRegistrations(cleanRegs);
-            saveEsportRegistrations(cleanRegs);
-          },
-          (err) => console.warn("Esport registrations sync err:", err)
-        )
-      );
-    }, 400);
-
-    // Batch 3 (t = 900ms): Activities, Venue, Team & AI Knowledge base
-    const batch3Timer = window.setTimeout(() => {
-      if (isUnmounted) return;
-      secondaryUnsubs.push(
-        subscribeToActivities(
-          (live) => {
-            if (live && live.length > 0) {
-              setActivities(live);
-            }
-          },
-          (err) => console.warn("Activities sync err:", err)
-        ),
-        subscribeToActivitiesBanner(
-          (live) => {
-            if (live && live.title) {
-              setActivitiesBanner(live);
-            }
-          },
-          (err) => console.warn("Activities banner sync err:", err)
-        ),
-        subscribeToHgEvents(
-          (live) => {
-            if (Array.isArray(live)) {
-              setHgEvents(live);
-            }
-          },
-          (err) => console.warn("HG events sync err:", err)
-        ),
-        subscribeToVenuePhotos(
-          (live) => setVenuePhotos(live),
-          (err) => console.warn("Venue photos sync err:", err)
-        ),
-        subscribeToTeamMembers(
-          (live) => setTeamMembers(live),
-          (err) => console.warn("Team members sync err:", err)
-        ),
-        subscribeToAiKnowledge((live) => setAiKnowledge(live))
-      );
+      setIsAiWidgetReady(true);
+      unsubAiConfig = subscribeToAiConfig((live) => setAiConfig(live));
     }, 900);
 
     const isValidRegistrationPayload = (val: unknown): val is EsportRegistration => {
@@ -594,14 +513,12 @@ export default function App() {
 
     return () => {
       isUnmounted = true;
-      window.clearTimeout(batch2Timer);
-      window.clearTimeout(batch3Timer);
+      window.clearTimeout(aiBootTimer);
       unsubProducts();
       unsubInfo();
       unsubHome();
       unsubCustomTabs();
-      unsubAiConfig();
-      secondaryUnsubs.forEach((fn) => fn());
+      unsubAiConfig?.();
       if (bc) {
         try { bc.close(); } catch { /* ignore */ }
       }
@@ -609,6 +526,139 @@ export default function App() {
       window.removeEventListener("hg:esport-event", handleEsportEvent);
     };
   }, []);
+
+  // On-demand section sync: E-Sport (tournaments + registrations)
+  useEffect(() => {
+    if (!isAdmin && activeTab !== "esport" && activeTab !== "stats" && activeTab !== "ai-center") {
+      return;
+    }
+    const unsubTournaments = subscribeToTournaments(
+      (live) => setTournaments(live),
+      (err) => console.warn("Tournaments sync err:", err)
+    );
+    const unsubRegs = subscribeToEsportRegistrations(
+      (liveRegs) => {
+        if (!isInitialMountRef.current) {
+          const incoming = liveRegs.find((r) => !knownRegIdsRef.current.has(r.id));
+          if (incoming && isAdminRef.current) {
+            sfx.playRegistrationAlert();
+            setNewRegAlert(incoming);
+            if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+              try {
+                new Notification("🎮 Nouvelle Inscription HOUSE GAME ESPORT !", {
+                  body: `${incoming.gamerTag} (${incoming.fullName}) s'est inscrit au tournoi « ${incoming.tournamentTitle} ».`,
+                  icon: "/assets/aistudio/hg_logo__1__a3208585.png",
+                });
+              } catch (e) {
+                console.warn("Notification error:", e);
+              }
+            }
+          }
+        } else {
+          isInitialMountRef.current = false;
+        }
+
+        const cleanRegs = (liveRegs || []).filter(
+          (r): r is EsportRegistration =>
+            Boolean(r && typeof r === "object" && !Array.isArray(r) && r.id && r.tournamentId && r.gamerTag)
+        );
+        cleanRegs.forEach((r) => knownRegIdsRef.current.add(r.id));
+        setEsportRegistrations(cleanRegs);
+        saveEsportRegistrations(cleanRegs);
+      },
+      (err) => console.warn("Esport registrations sync err:", err)
+    );
+    return () => {
+      unsubTournaments();
+      unsubRegs();
+    };
+  }, [activeTab, isAdmin]);
+
+  // On-demand section sync: Service & Repair
+  useEffect(() => {
+    if (activeTab !== "service" && activeTab !== "repair" && activeTab !== "stats" && activeTab !== "ai-center") {
+      return;
+    }
+    return subscribeToRepairServices(
+      (live) => setRepairServices(live),
+      (err) => console.warn("Repairs sync err:", err)
+    );
+  }, [activeTab]);
+
+  // On-demand section sync: Events & HG Events
+  useEffect(() => {
+    if (activeTab !== "events" && activeTab !== "stats" && activeTab !== "ai-center") {
+      return;
+    }
+    const unsubEvents = subscribeToEvents(
+      (live) => setEvents(live),
+      (err) => console.warn("Events sync err:", err)
+    );
+    const unsubHgEvents = subscribeToHgEvents(
+      (live) => {
+        if (Array.isArray(live)) {
+          setHgEvents(live);
+        }
+      },
+      (err) => console.warn("HG events sync err:", err)
+    );
+    return () => {
+      unsubEvents();
+      unsubHgEvents();
+    };
+  }, [activeTab]);
+
+  // On-demand section sync: Activities
+  useEffect(() => {
+    if (activeTab !== "activities" && activeTab !== "ai-center") {
+      return;
+    }
+    const unsubActivities = subscribeToActivities(
+      (live) => {
+        if (live && live.length > 0) {
+          setActivities(live);
+        }
+      },
+      (err) => console.warn("Activities sync err:", err)
+    );
+    const unsubActivitiesBanner = subscribeToActivitiesBanner(
+      (live) => {
+        if (live && live.title) {
+          setActivitiesBanner(live);
+        }
+      },
+      (err) => console.warn("Activities banner sync err:", err)
+    );
+    return () => {
+      unsubActivities();
+      unsubActivitiesBanner();
+    };
+  }, [activeTab]);
+
+  // On-demand section sync: About (Venue photos & team members)
+  useEffect(() => {
+    if (activeTab !== "about" && activeTab !== "ai-center") {
+      return;
+    }
+    const unsubVenue = subscribeToVenuePhotos(
+      (live) => setVenuePhotos(live),
+      (err) => console.warn("Venue photos sync err:", err)
+    );
+    const unsubTeam = subscribeToTeamMembers(
+      (live) => setTeamMembers(live),
+      (err) => console.warn("Team members sync err:", err)
+    );
+    return () => {
+      unsubVenue();
+      unsubTeam();
+    };
+  }, [activeTab]);
+
+  // On-demand section sync: AI Knowledge base (admin hub only)
+  useEffect(() => {
+    if (activeTab !== "ai-center") return;
+    return subscribeToAiKnowledge((live) => setAiKnowledge(live));
+  }, [activeTab]);
 
   // Admin-only AI Center collections (do not fetch on public storefront boot)
   useEffect(() => {
@@ -1337,9 +1387,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#07090E] text-[#D6DCE6] flex flex-col font-['Chakra_Petch']">
-      {/* Gaming Initial Boot Loader Sequence */}
-      <PageLoader />
-
       {/* Floating Gaming Scroll-to-Top Button */}
       <ScrollToTop />
 
@@ -1407,21 +1454,23 @@ export default function App() {
 
         {/* TAB 1.5: QUI SOMMES-NOUS (Page dédiée avec photos de salle et équipe) */}
         {activeTab === "about" && (
-          <AboutTab
-            homeContent={homeContent}
-            shopInfo={shopInfo}
-            isAdmin={isAdmin}
-            venuePhotos={venuePhotos}
-            teamMembers={teamMembers}
-            onNavigateTab={(tabId) => navigateToTab(tabId)}
-            onSaveVenuePhoto={handleSaveVenuePhoto}
-            onDeleteVenuePhoto={handleDeleteVenuePhoto}
-            onSaveTeamMember={handleSaveTeamMember}
-            onDeleteTeamMember={handleDeleteTeamMember}
-            onUpdateAboutText={async (newAboutText) => {
-              await handleSaveHomeContent({ ...homeContent, aboutText: newAboutText });
-            }}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <AboutTab
+              homeContent={homeContent}
+              shopInfo={shopInfo}
+              isAdmin={isAdmin}
+              venuePhotos={venuePhotos}
+              teamMembers={teamMembers}
+              onNavigateTab={(tabId) => navigateToTab(tabId)}
+              onSaveVenuePhoto={handleSaveVenuePhoto}
+              onDeleteVenuePhoto={handleDeleteVenuePhoto}
+              onSaveTeamMember={handleSaveTeamMember}
+              onDeleteTeamMember={handleDeleteTeamMember}
+              onUpdateAboutText={async (newAboutText) => {
+                await handleSaveHomeContent({ ...homeContent, aboutText: newAboutText });
+              }}
+            />
+          </Suspense>
         )}
 
         {/* TAB 2: BOUTIQUE & VENTE */}
@@ -1436,7 +1485,9 @@ export default function App() {
             />
 
             {/* Sous-page Légale intégrée (CGV, Remboursement & Retour, Mode de paiement) */}
-            <BoutiqueLegalSection />
+            <Suspense fallback={null}>
+              <BoutiqueLegalSection />
+            </Suspense>
 
             {/* Controls Bar: Categories & Quick Filters */}
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-white/10 pb-6">
@@ -1589,154 +1640,172 @@ export default function App() {
 
         {/* TAB 3: NOS ACTIVITES */}
         {activeTab === "activities" && (
-          <ActivitiesTab
-            homeContent={homeContent}
-            shopInfo={shopInfo}
-            isAdmin={isAdmin}
-            activities={activities}
-            onUpdateActivities={handleUpdateActivities}
-            activitiesBanner={activitiesBanner}
-            onUpdateActivitiesBanner={handleUpdateActivitiesBanner}
-            onOpenLogin={() => setIsLoginOpen(true)}
-            onNavigateTab={(tabId) => navigateToTab(tabId)}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <ActivitiesTab
+              homeContent={homeContent}
+              shopInfo={shopInfo}
+              isAdmin={isAdmin}
+              activities={activities}
+              onUpdateActivities={handleUpdateActivities}
+              activitiesBanner={activitiesBanner}
+              onUpdateActivitiesBanner={handleUpdateActivitiesBanner}
+              onOpenLogin={() => setIsLoginOpen(true)}
+              onNavigateTab={(tabId) => navigateToTab(tabId)}
+            />
+          </Suspense>
         )}
 
         {/* TAB 4: HG EVENT (Official 6 Events, Archives & Flyers) */}
         {activeTab === "events" && (
-          <HgEventTab
-            events={hgEvents}
-            shopInfo={shopInfo}
-            isAdmin={isAdmin}
-            onUpdateEvents={handleUpdateHgEvents}
-            onOpenLogin={() => setIsLoginOpen(true)}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <HgEventTab
+              events={hgEvents}
+              shopInfo={shopInfo}
+              isAdmin={isAdmin}
+              onUpdateEvents={handleUpdateHgEvents}
+              onOpenLogin={() => setIsLoginOpen(true)}
+            />
+          </Suspense>
         )}
 
         {/* TAB 5: HG CAMPUS */}
         {activeTab === "campus" && (
-          <CampusTab
-            shopInfo={shopInfo}
-            isAdmin={isAdmin}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <CampusTab
+              shopInfo={shopInfo}
+              isAdmin={isAdmin}
+            />
+          </Suspense>
         )}
 
         {/* TAB 6: HG SERVICE & RÉPARATION */}
         {(activeTab === "service" || activeTab === "repair") && (
-          <ServiceTab
-            services={repairServices}
-            shopInfo={shopInfo}
-            isAdmin={isAdmin}
-            onOpenAddService={() => {
-              setEditingRepairService(null);
-              setIsRepairModalOpen(true);
-            }}
-            onEditService={(srv) => {
-              setEditingRepairService(srv);
-              setIsRepairModalOpen(true);
-            }}
-            onDeleteService={(srv) => setRepairToDelete(srv)}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <ServiceTab
+              services={repairServices}
+              shopInfo={shopInfo}
+              isAdmin={isAdmin}
+              onOpenAddService={() => {
+                setEditingRepairService(null);
+                setIsRepairModalOpen(true);
+              }}
+              onEditService={(srv) => {
+                setEditingRepairService(srv);
+                setIsRepairModalOpen(true);
+              }}
+              onDeleteService={(srv) => setRepairToDelete(srv)}
+            />
+          </Suspense>
         )}
 
         {/* ESPORT & TOURNOIS (Accès direct) */}
         {activeTab === "esport" && (
           <ErrorBoundary fallbackTitle="Module E-Sport temporairement indisponible">
-            <EsportTab
-              tournaments={tournaments}
-              shopInfo={shopInfo}
-              isAdmin={isAdmin}
-              onUnlockAdmin={() => handleSetIsAdmin(true)}
-              onLogoutAdmin={() => handleSetIsAdmin(false)}
-              registrations={esportRegistrations}
-              onUpdateRegistrations={handleUpdateRegistrations}
-              targetTournamentId={targetTournamentId}
-              onClearTargetTournament={() => setTargetTournamentId(null)}
-              initialSubView={esportInitialSubView}
-              onSubViewChange={(v) => setEsportInitialSubView(v as any)}
-              onOpenAddTournament={() => {
-                setEditingTournament(null);
-                setIsTournamentModalOpen(true);
-              }}
-              onEditTournament={(t) => {
-                setEditingTournament(t);
-                setIsTournamentModalOpen(true);
-              }}
-              onDeleteTournament={(t) => setTournamentToDelete(t)}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <EsportTab
+                tournaments={tournaments}
+                shopInfo={shopInfo}
+                isAdmin={isAdmin}
+                onUnlockAdmin={() => handleSetIsAdmin(true)}
+                onLogoutAdmin={() => handleSetIsAdmin(false)}
+                registrations={esportRegistrations}
+                onUpdateRegistrations={handleUpdateRegistrations}
+                targetTournamentId={targetTournamentId}
+                onClearTargetTournament={() => setTargetTournamentId(null)}
+                initialSubView={esportInitialSubView}
+                onSubViewChange={(v) => setEsportInitialSubView(v as any)}
+                onOpenAddTournament={() => {
+                  setEditingTournament(null);
+                  setIsTournamentModalOpen(true);
+                }}
+                onEditTournament={(t) => {
+                  setEditingTournament(t);
+                  setIsTournamentModalOpen(true);
+                }}
+                onDeleteTournament={(t) => setTournamentToDelete(t)}
+              />
+            </Suspense>
           </ErrorBoundary>
         )}
 
         {/* TAB 6.5: ACTUALITÉS & GUIDES GAMING (SEO Blog & FAQ) */}
         {activeTab === "blog" && (
-          <BlogTab
-            shopInfo={shopInfo}
-            selectedSlug={selectedArticleSlug}
-            onSelectArticle={(slug) => navigateToTab("blog", { articleSlug: slug })}
-            onNavigateTab={(tabId) => navigateToTab(tabId)}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <BlogTab
+              shopInfo={shopInfo}
+              selectedSlug={selectedArticleSlug}
+              onSelectArticle={(slug) => navigateToTab("blog", { articleSlug: slug })}
+              onNavigateTab={(tabId) => navigateToTab(tabId)}
+            />
+          </Suspense>
         )}
 
         {/* TAB 7: HOUSE GAME AI CENTER (Admin Hub) */}
         {activeTab === "ai-center" && (
           <ErrorBoundary fallbackTitle="Module AI Center temporairement indisponible">
-            <AiCenterTab
-              isAdmin={isAdmin}
-              shopInfo={shopInfo}
-              aiConfig={aiConfig}
-              knowledgeItems={aiKnowledge}
-              conversations={aiConversations}
-              campaigns={aiCampaigns}
-              roles={aiRoles}
-              products={products}
-              repairServices={repairServices}
-              events={events}
-              tournaments={tournaments}
-              activities={activities}
-              venuePhotos={venuePhotos}
-              teamMembers={teamMembers}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <AiCenterTab
+                isAdmin={isAdmin}
+                shopInfo={shopInfo}
+                aiConfig={aiConfig}
+                knowledgeItems={aiKnowledge}
+                conversations={aiConversations}
+                campaigns={aiCampaigns}
+                roles={aiRoles}
+                products={products}
+                repairServices={repairServices}
+                events={events}
+                tournaments={tournaments}
+                activities={activities}
+                venuePhotos={venuePhotos}
+                teamMembers={teamMembers}
+              />
+            </Suspense>
           </ErrorBoundary>
         )}
 
         {/* TAB 8: STATISTIQUES VISITEURS (Admin Only) */}
         {isAdmin && activeTab === "stats" && (
           <ErrorBoundary fallbackTitle="Module Statistiques temporairement indisponible">
-            <AdminStatsTab
-              isAdmin={isAdmin}
-              products={products}
-              tournaments={tournaments}
-              registrations={esportRegistrations}
-              repairServices={repairServices}
-              events={events}
-              aiConversations={aiConversations}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <AdminStatsTab
+                isAdmin={isAdmin}
+                products={products}
+                tournaments={tournaments}
+                registrations={esportRegistrations}
+                repairServices={repairServices}
+                events={events}
+                aiConversations={aiConversations}
+              />
+            </Suspense>
           </ErrorBoundary>
         )}
 
         {/* DYNAMIC CUSTOM TABS */}
         {currentActiveCustomTab && (
-          <CustomTabContent
-            tab={currentActiveCustomTab}
-            shopInfo={shopInfo}
-            isAdmin={isAdmin}
-            onOpenAddItem={() => {
-              setEditingCustomTabItem(null);
-              setIsCustomTabItemModalOpen(true);
-            }}
-            onEditItem={(item) => {
-              setEditingCustomTabItem(item);
-              setIsCustomTabItemModalOpen(true);
-            }}
-            onDeleteItem={(itemId) =>
-              setItemToDelete({ tabId: currentActiveCustomTab.id, itemId })
-            }
-            onEditTabDetails={() => {
-              setEditingCustomTab(currentActiveCustomTab);
-              setIsCustomTabModalOpen(true);
-            }}
-            onDeleteTab={() => setCustomTabToDelete(currentActiveCustomTab)}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <CustomTabContent
+              tab={currentActiveCustomTab}
+              shopInfo={shopInfo}
+              isAdmin={isAdmin}
+              onOpenAddItem={() => {
+                setEditingCustomTabItem(null);
+                setIsCustomTabItemModalOpen(true);
+              }}
+              onEditItem={(item) => {
+                setEditingCustomTabItem(item);
+                setIsCustomTabItemModalOpen(true);
+              }}
+              onDeleteItem={(itemId) =>
+                setItemToDelete({ tabId: currentActiveCustomTab.id, itemId })
+              }
+              onEditTabDetails={() => {
+                setEditingCustomTab(currentActiveCustomTab);
+                setIsCustomTabModalOpen(true);
+              }}
+              onDeleteTab={() => setCustomTabToDelete(currentActiveCustomTab)}
+            />
+          </Suspense>
         )}
         </div>
       </main>
@@ -1751,128 +1820,161 @@ export default function App() {
         onNavigateTab={(tabId) => navigateToTab(tabId)}
       />
 
-      {/* ================= MODALS SECTION ================= */}
+      {/* ================= MODALS SECTION (mounted & fetched only when opened) ================= */}
 
-      {/* Product Detail Modal */}
-      <ProductDetailModal
-        product={selectedProduct}
-        shopInfo={shopInfo}
-        isAdmin={isAdmin}
-        onClose={() => {
-          setSelectedProduct(null);
-          pushCleanHistory("shop");
-        }}
-        onAddToCart={handleAddToCart}
-        onEdit={(p) => {
-          setEditingProduct(p);
-          setIsProductFormOpen(true);
-        }}
-        onDelete={(p) => setProductToDelete(p)}
-      />
+      {selectedProduct && (
+        <Suspense fallback={null}>
+          <ProductDetailModal
+            product={selectedProduct}
+            shopInfo={shopInfo}
+            isAdmin={isAdmin}
+            onClose={() => {
+              setSelectedProduct(null);
+              pushCleanHistory("shop");
+            }}
+            onAddToCart={handleAddToCart}
+            onEdit={(p) => {
+              setEditingProduct(p);
+              setIsProductFormOpen(true);
+            }}
+            onDelete={(p) => setProductToDelete(p)}
+          />
+        </Suspense>
+      )}
 
-      {/* Cart Drawer */}
-      <CartDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        items={cart}
-        shopInfo={shopInfo}
-        onUpdateQuantity={handleUpdateCartQuantity}
-        onRemoveItem={handleRemoveCartItem}
-        onClearCart={handleClearCart}
-      />
+      {isCartOpen && (
+        <Suspense fallback={null}>
+          <CartDrawer
+            isOpen={isCartOpen}
+            onClose={() => setIsCartOpen(false)}
+            items={cart}
+            shopInfo={shopInfo}
+            onUpdateQuantity={handleUpdateCartQuantity}
+            onRemoveItem={handleRemoveCartItem}
+            onClearCart={handleClearCart}
+          />
+        </Suspense>
+      )}
 
-      {/* Login Modal (Espace Pro) */}
-      <LoginModal
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        onSuccess={() => handleSetIsAdmin(true)}
-        expectedPin={shopInfo.adminPin || "4826"}
-      />
+      {isLoginOpen && (
+        <Suspense fallback={null}>
+          <LoginModal
+            isOpen={isLoginOpen}
+            onClose={() => setIsLoginOpen(false)}
+            onSuccess={() => handleSetIsAdmin(true)}
+            expectedPin={shopInfo.adminPin || "4826"}
+          />
+        </Suspense>
+      )}
 
-      {/* Add / Edit Product Modal */}
-      <ProductFormModal
-        isOpen={isProductFormOpen}
-        onClose={() => setIsProductFormOpen(false)}
-        onSave={handleSaveProduct}
-        editingProduct={editingProduct}
-        existingCategories={categories.filter((c) => c !== "Tous")}
-        currency={shopInfo.currency}
-      />
+      {isProductFormOpen && (
+        <Suspense fallback={null}>
+          <ProductFormModal
+            isOpen={isProductFormOpen}
+            onClose={() => setIsProductFormOpen(false)}
+            onSave={handleSaveProduct}
+            editingProduct={editingProduct}
+            existingCategories={categories.filter((c) => c !== "Tous")}
+            currency={shopInfo.currency}
+          />
+        </Suspense>
+      )}
 
-      {/* Shop Settings Modal */}
-      <ShopSettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        shopInfo={shopInfo}
-        onSaveShopInfo={handleSaveShopInfo}
-        products={products}
-        onRestoreProducts={handleRestoreProducts}
-        onMergeProducts={handleMergeProducts}
-      />
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <ShopSettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            shopInfo={shopInfo}
+            onSaveShopInfo={handleSaveShopInfo}
+            products={products}
+            onRestoreProducts={handleRestoreProducts}
+            onMergeProducts={handleMergeProducts}
+          />
+        </Suspense>
+      )}
 
-      {/* Home Content Modal */}
-      <HomeContentModal
-        isOpen={isEditHomeOpen}
-        onClose={() => setIsEditHomeOpen(false)}
-        homeContent={homeContent}
-        onSave={handleSaveHomeContent}
-      />
+      {isEditHomeOpen && (
+        <Suspense fallback={null}>
+          <HomeContentModal
+            isOpen={isEditHomeOpen}
+            onClose={() => setIsEditHomeOpen(false)}
+            homeContent={homeContent}
+            onSave={handleSaveHomeContent}
+          />
+        </Suspense>
+      )}
 
-      {/* Repair Service Modal */}
-      <RepairServiceModal
-        isOpen={isRepairModalOpen}
-        onClose={() => {
-          setIsRepairModalOpen(false);
-          setEditingRepairService(null);
-        }}
-        onSave={handleSaveRepairService}
-        editingService={editingRepairService}
-      />
+      {isRepairModalOpen && (
+        <Suspense fallback={null}>
+          <RepairServiceModal
+            isOpen={isRepairModalOpen}
+            onClose={() => {
+              setIsRepairModalOpen(false);
+              setEditingRepairService(null);
+            }}
+            onSave={handleSaveRepairService}
+            editingService={editingRepairService}
+          />
+        </Suspense>
+      )}
 
-      {/* Gaming Event Modal */}
-      <GamingEventModal
-        isOpen={isEventModalOpen}
-        onClose={() => {
-          setIsEventModalOpen(false);
-          setEditingEvent(null);
-        }}
-        onSave={handleSaveEvent}
-        editingEvent={editingEvent}
-      />
+      {isEventModalOpen && (
+        <Suspense fallback={null}>
+          <GamingEventModal
+            isOpen={isEventModalOpen}
+            onClose={() => {
+              setIsEventModalOpen(false);
+              setEditingEvent(null);
+            }}
+            onSave={handleSaveEvent}
+            editingEvent={editingEvent}
+          />
+        </Suspense>
+      )}
 
-      {/* Tournament Modal */}
-      <TournamentModal
-        isOpen={isTournamentModalOpen}
-        onClose={() => {
-          setIsTournamentModalOpen(false);
-          setEditingTournament(null);
-        }}
-        onSave={handleSaveTournament}
-        editingTournament={editingTournament}
-      />
+      {isTournamentModalOpen && (
+        <Suspense fallback={null}>
+          <TournamentModal
+            isOpen={isTournamentModalOpen}
+            onClose={() => {
+              setIsTournamentModalOpen(false);
+              setEditingTournament(null);
+            }}
+            onSave={handleSaveTournament}
+            editingTournament={editingTournament}
+          />
+        </Suspense>
+      )}
 
-      {/* Custom Tab Modal */}
-      <CustomTabModal
-        isOpen={isCustomTabModalOpen}
-        onClose={() => {
-          setIsCustomTabModalOpen(false);
-          setEditingCustomTab(null);
-        }}
-        onSave={handleSaveCustomTab}
-        editingTab={editingCustomTab}
-      />
+      {isCustomTabModalOpen && (
+        <Suspense fallback={null}>
+          <CustomTabModal
+            isOpen={isCustomTabModalOpen}
+            onClose={() => {
+              setIsCustomTabModalOpen(false);
+              setEditingCustomTab(null);
+            }}
+            onSave={handleSaveCustomTab}
+            editingTab={editingCustomTab}
+          />
+        </Suspense>
+      )}
 
-      {/* Custom Tab Item Modal */}
-      <CustomTabItemModal
-        isOpen={isCustomTabItemModalOpen}
-        onClose={() => {
-          setIsCustomTabItemModalOpen(false);
-          setEditingCustomTabItem(null);
-        }}
-        onSave={handleSaveCustomTabItem}
-        editingItem={editingCustomTabItem}
-        tabTitle={currentActiveCustomTab?.title || "Onglet"}
-      />
+      {isCustomTabItemModalOpen && (
+        <Suspense fallback={null}>
+          <CustomTabItemModal
+            isOpen={isCustomTabItemModalOpen}
+            onClose={() => {
+              setIsCustomTabItemModalOpen(false);
+              setEditingCustomTabItem(null);
+            }}
+            onSave={handleSaveCustomTabItem}
+            editingItem={editingCustomTabItem}
+            tabTitle={currentActiveCustomTab?.title || "Onglet"}
+          />
+        </Suspense>
+      )}
 
       {/* ================= DELETE CONFIRMATIONS ================= */}
 
@@ -2074,18 +2176,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Interactive HOUSE GAME AI Virtual Assistant */}
-      <HouseGameAiWidget
-        currentTab={activeTab}
-        onNavigateTab={(tabId) => {
-          navigateToTab(tabId);
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }}
-        shopInfo={shopInfo}
-        aiConfig={aiConfig}
-        conversations={aiConversations}
-        isAdmin={isAdmin}
-      />
+      {/* Interactive HOUSE GAME AI Virtual Assistant (deferred post-paint) */}
+      {isAiWidgetReady && (
+        <Suspense fallback={null}>
+          <HouseGameAiWidget
+            currentTab={activeTab}
+            onNavigateTab={(tabId) => {
+              navigateToTab(tabId);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            shopInfo={shopInfo}
+            aiConfig={aiConfig}
+            conversations={aiConversations}
+            isAdmin={isAdmin}
+          />
+        </Suspense>
+      )}
 
       {/* Real-time Notification Alert for New E-Sport Registrations (Admin Only) */}
       {isAdmin && newRegAlert && (

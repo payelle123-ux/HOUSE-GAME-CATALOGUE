@@ -16,20 +16,20 @@ export interface CacheOptions {
 }
 
 export const DEFAULT_TTLS = {
-  PRODUCTS: 10 * 60 * 1000,       // 10 minutes
-  SHOP_INFO: 15 * 60 * 1000,      // 15 minutes
-  REPAIR_SERVICES: 15 * 60 * 1000,// 15 minutes
-  EVENTS: 15 * 60 * 1000,         // 15 minutes
-  TOURNAMENTS: 5 * 60 * 1000,     // 5 minutes
-  CUSTOM_TABS: 15 * 60 * 1000,    // 15 minutes
-  HOME_CONTENT: 15 * 60 * 1000,   // 15 minutes
-  ACTIVITIES: 15 * 60 * 1000,     // 15 minutes
-  HG_EVENTS: 15 * 60 * 1000,      // 15 minutes
-  LICENSES: 10 * 60 * 1000,       // 10 minutes
-  RANKINGS: 5 * 60 * 1000,        // 5 minutes
-  REGISTRATIONS: 2 * 60 * 1000,   // 2 minutes (when polled, or singleton live)
-  VENUE_PHOTOS: 15 * 60 * 1000,   // 15 minutes
-  TEAM_MEMBERS: 15 * 60 * 1000,   // 15 minutes
+  PRODUCTS: 20 * 60 * 1000,        // 20 minutes
+  SHOP_INFO: 45 * 60 * 1000,       // 45 minutes
+  REPAIR_SERVICES: 45 * 60 * 1000, // 45 minutes
+  EVENTS: 45 * 60 * 1000,          // 45 minutes
+  TOURNAMENTS: 15 * 60 * 1000,     // 15 minutes
+  CUSTOM_TABS: 45 * 60 * 1000,     // 45 minutes
+  HOME_CONTENT: 45 * 60 * 1000,    // 45 minutes
+  ACTIVITIES: 45 * 60 * 1000,      // 45 minutes
+  HG_EVENTS: 45 * 60 * 1000,       // 45 minutes
+  LICENSES: 15 * 60 * 1000,        // 15 minutes
+  RANKINGS: 15 * 60 * 1000,        // 15 minutes
+  REGISTRATIONS: 3 * 60 * 1000,    // 3 minutes
+  VENUE_PHOTOS: 45 * 60 * 1000,    // 45 minutes
+  TEAM_MEMBERS: 45 * 60 * 1000,    // 45 minutes
 };
 
 interface CacheRecord<T> {

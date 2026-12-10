@@ -148,6 +148,8 @@ export const CustomTabContent: React.FC<CustomTabContentProps> = ({
                       <img
                         src={item.image}
                         alt={item.title}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#0E121B] via-transparent to-black/40" />
