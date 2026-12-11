@@ -30,6 +30,30 @@ html {
   background: #3e9bff;
 }
 
+/* Visible Gaming Horizontal Scrollbar for Top Navigation Tabs */
+.nav-tabs-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(62, 155, 255, 0.7) rgba(255, 255, 255, 0.06);
+}
+
+.nav-tabs-scrollbar::-webkit-scrollbar {
+  height: 6px;
+}
+
+.nav-tabs-scrollbar::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 9999px;
+}
+
+.nav-tabs-scrollbar::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #ff4438, #3e9bff);
+  border-radius: 9999px;
+}
+
+.nav-tabs-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, #ff6459, #60b0ff);
+}
+
 /* ==========================================================================
    KEYFRAME ANIMATIONS
    ========================================================================== */

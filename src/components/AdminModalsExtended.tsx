@@ -30,6 +30,11 @@ import {
   HomeStat,
 } from "../types";
 import { compressImage } from "../services/storage";
+import {
+  formatScheduleLine,
+  matchDisciplineSchedulePreset,
+  parseScheduleText,
+} from "../data/esportSchedule";
 
 // ==========================================
 // 1. HOME CONTENT MODAL
@@ -753,6 +758,7 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
   const [image, setImage] = useState("");
   const [status, setStatus] = useState("Inscriptions ouvertes");
   const [rulesText, setRulesText] = useState("");
+  const [scheduleText, setScheduleText] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isProcessingImg, setIsProcessingImg] = useState(false);
@@ -814,6 +820,13 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
       setImage(editingTournament.image || "");
       setStatus(editingTournament.status || "Inscriptions ouvertes");
       setRulesText(Array.isArray(editingTournament.rules) ? editingTournament.rules.join("\n") : "");
+      const existingSched =
+        Array.isArray(editingTournament.schedule) && editingTournament.schedule.length > 0
+          ? editingTournament.schedule
+          : !editingTournament.isArchived
+          ? matchDisciplineSchedulePreset(editingTournament.game, editingTournament.title)?.rounds
+          : undefined;
+      setScheduleText(existingSched ? existingSched.map(formatScheduleLine).join("\n") : "");
     } else {
       setTitle("");
       setGame("EA SPORTS FC 27");
@@ -829,6 +842,7 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
       setImage("");
       setStatus("Inscriptions ouvertes");
       setRulesText("");
+      setScheduleText("");
     }
   }, [editingTournament, isOpen]);
 
@@ -846,6 +860,8 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
       status === "En cours" ||
       status === "Bientôt disponible";
 
+    const schedule = parseScheduleText(scheduleText);
+
     onSave({
       title,
       game,
@@ -861,6 +877,7 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
       image,
       status,
       rules,
+      schedule,
       ...(editingTournament
         ? {
             isArchived: isReactivated ? false : editingTournament.isArchived,
@@ -1165,6 +1182,39 @@ export const TournamentModal: React.FC<TournamentModalProps> = ({
                 ))}
               </div>
             </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-[#A0AEC0]">
+                Calendrier des journées (une par ligne) :
+              </label>
+              {matchDisciplineSchedulePreset(game, title) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const preset = matchDisciplineSchedulePreset(game, title);
+                    if (preset) {
+                      setScheduleText(preset.rounds.map(formatScheduleLine).join("\n"));
+                      if (!date.trim() || /^\d{2}\/\d{2}\/\d{4}$/.test(date.trim())) {
+                        setDate(preset.summaryDate);
+                      }
+                      setTime(preset.defaultTime);
+                    }
+                  }}
+                  className="text-[10px] text-emerald-400 hover:text-emerald-300 underline"
+                >
+                  Charger dates officielles ({game})
+                </button>
+              )}
+            </div>
+            <textarea
+              value={scheduleText}
+              onChange={(e) => setScheduleText(e.target.value)}
+              rows={4}
+              placeholder="2° Journée le 05 Décembre 2026 à 10 H&#10;3° Journée le 09 Janvier 2027 à 10 H&#10;4° Journée le 06 Février 2027 à AIGAME EXPO"
+              className="w-full rounded-lg border border-white/15 bg-[#141824] px-3 py-2 text-white focus:border-emerald-400 focus:outline-none"
+            />
           </div>
 
           <div>

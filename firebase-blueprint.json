@@ -100,6 +100,7 @@
         "rules": { "type": "array", "items": { "type": "string" } },
         "image": { "type": "string" },
         "status": { "type": "string" },
+        "schedule": { "type": "array", "items": { "type": "object" } },
         "createdAt": { "type": "number" }
       },
       "required": ["id", "title", "game", "cashPrize", "date"]

@@ -120,6 +120,13 @@ export interface GamingEvent {
   createdAt: number;
 }
 
+export interface TournamentScheduleDay {
+  round: string;
+  date: string;
+  timeOrPlace: string;
+  isoDate?: string;
+}
+
 export interface Tournament {
   id: string;
   title: string;
@@ -143,6 +150,7 @@ export interface Tournament {
   organizer?: string;
   isArchived?: boolean;
   archivedAt?: number;
+  schedule?: TournamentScheduleDay[];
   createdAt: number;
 }
 

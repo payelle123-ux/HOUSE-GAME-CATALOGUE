@@ -120,6 +120,12 @@ import {
 import { sfx } from "../services/soundEffects";
 import { compressImage } from "../services/storage";
 import { saveTournamentCloud } from "../services/firebaseService";
+import {
+  OFFICIAL_DISCIPLINE_SCHEDULES,
+  matchDisciplineSchedulePreset,
+  getNextRoundIsoIndex,
+  formatScheduleLine,
+} from "../data/esportSchedule";
 
 interface EsportTabProps {
   tournaments: Tournament[];
@@ -426,8 +432,11 @@ export const EsportTab: React.FC<EsportTabProps> = ({
               p.title === merged[idx]?.title &&
               p.status === merged[idx]?.status &&
               p.maxSlots === merged[idx]?.maxSlots &&
+              p.date === merged[idx]?.date &&
+              p.time === merged[idx]?.time &&
               p.isArchived === merged[idx]?.isArchived &&
-              p.archivedAt === merged[idx]?.archivedAt
+              p.archivedAt === merged[idx]?.archivedAt &&
+              JSON.stringify(p.schedule || []) === JSON.stringify(merged[idx]?.schedule || [])
           );
         if (unchanged) {
           return prev;
@@ -2298,49 +2307,65 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {[
-                    {
-                      day: "Premier samedi",
-                      game: "TEKKEN 8",
-                      accent: "border-rose-500/35 bg-rose-500/10 text-rose-300",
-                      badge: "COMBAT 3D",
-                    },
-                    {
-                      day: "Deuxième samedi",
-                      game: "EA SPORTS FC 27",
-                      accent: "border-emerald-500/35 bg-emerald-500/10 text-[#00FF88]",
-                      badge: "FOOTBALL",
-                    },
-                    {
-                      day: "Troisième samedi",
-                      game: "STREET FIGHTER 6",
-                      accent: "border-[#3E9BFF]/35 bg-[#3E9BFF]/10 text-[#3E9BFF]",
-                      badge: "VERSUS FIGHTING",
-                    },
-                    {
-                      day: "Quatrième samedi",
-                      game: "NARUTO STORM & DEMON SLAYER",
-                      accent: "border-amber-500/35 bg-amber-500/10 text-amber-300",
-                      badge: "ANIME ARENA",
-                    },
-                  ].map((slot) => (
-                    <div
-                      key={slot.day}
-                      className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-2.5 hover:border-emerald-500/40 transition"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase text-slate-300">
-                          {slot.day}
-                        </span>
-                        <span className={`rounded-lg border px-2 py-0.5 font-['JetBrains_Mono'] text-[9px] font-bold ${slot.accent}`}>
-                          {slot.badge}
-                        </span>
+                  {OFFICIAL_DISCIPLINE_SCHEDULES.map((slot) => {
+                    const nextIdx = getNextRoundIsoIndex(slot.rounds);
+                    return (
+                      <div
+                        key={slot.key}
+                        className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-3 hover:border-emerald-500/40 transition flex flex-col justify-between"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase text-slate-300">
+                              {slot.daySlot}
+                            </span>
+                            <span className={`rounded-lg border px-2 py-0.5 font-['JetBrains_Mono'] text-[9px] font-bold ${slot.accent}`}>
+                              {slot.badge}
+                            </span>
+                          </div>
+                          <h4 className="font-['Orbitron'] text-sm sm:text-base font-black text-white leading-snug">
+                            {slot.label}
+                          </h4>
+                        </div>
+
+                        <div className="space-y-1.5 pt-2 border-t border-white/10">
+                          {slot.rounds.map((day, dIdx) => {
+                            const isNext = dIdx === nextIdx;
+                            const isPassed = nextIdx > 0 && dIdx < nextIdx;
+                            const isExpo = (day.timeOrPlace || "").toUpperCase().includes("EXPO");
+                            return (
+                              <div
+                                key={`${slot.key}-${day.round}`}
+                                className={`flex items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-[10px] font-['JetBrains_Mono'] ${
+                                  isNext
+                                    ? "border border-emerald-400/40 bg-emerald-500/15 text-white font-bold"
+                                    : isExpo
+                                    ? "border border-[#3E9BFF]/30 bg-[#3E9BFF]/10 text-[#8EC5FF]"
+                                    : isPassed
+                                    ? "bg-white/[0.02] text-slate-500"
+                                    : "bg-white/[0.03] text-slate-300"
+                                }`}
+                              >
+                                <span className="truncate">
+                                  <span className={isNext ? "text-[#00FF88]" : "text-slate-400"}>
+                                    {day.round}
+                                  </span>{" "}
+                                  <span>le {day.date}</span>
+                                </span>
+                                <span
+                                  className={`shrink-0 font-bold ${
+                                    isExpo ? "text-[#3E9BFF]" : isNext ? "text-[#00FF88]" : "text-amber-300"
+                                  }`}
+                                >
+                                  à {day.timeOrPlace}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <h4 className="font-['Orbitron'] text-sm sm:text-base font-black text-white leading-snug">
-                        {slot.game}
-                      </h4>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -2841,20 +2866,95 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                               </div>
 
                               {/* Meta Grid */}
-                              <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs text-slate-300">
-                                <div className="flex items-center gap-2">
-                                  <Calendar size={13} className="text-emerald-400 shrink-0" />
-                                  <span>{t.date} ({t.time})</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <MapPin size={13} className="text-[#FF4438] shrink-0" />
-                                  <span className="truncate">{t.location}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <Gamepad2 size={13} className="text-[#3E9BFF] shrink-0" />
-                                  <span>{t.platform} • {t.format}</span>
-                                </div>
-                              </div>
+                              {(() => {
+                                const preset = matchDisciplineSchedulePreset(t.game, t.title);
+                                const effectiveSchedule =
+                                  Array.isArray(t.schedule) && t.schedule.length > 0
+                                    ? t.schedule
+                                    : preset?.rounds;
+                                const nextIdx = effectiveSchedule ? getNextRoundIsoIndex(effectiveSchedule) : -1;
+                                const displayDate =
+                                  effectiveSchedule && effectiveSchedule.length > 0 && /^\d{2}\/\d{2}\/\d{4}$/.test((t.date || "").trim())
+                                    ? preset?.summaryDate || t.date
+                                    : t.date;
+                                const displayTime =
+                                  effectiveSchedule && effectiveSchedule.length > 0 && (t.time || "").trim() === "11h00"
+                                    ? preset?.defaultTime || t.time
+                                    : t.time;
+
+                                return (
+                                  <div className="space-y-3">
+                                    <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs text-slate-300">
+                                      <div className="flex items-center gap-2">
+                                        <Calendar size={13} className="text-emerald-400 shrink-0" />
+                                        <span>{displayDate} ({displayTime})</span>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <MapPin size={13} className="text-[#FF4438] shrink-0" />
+                                        <span className="truncate">{t.location}</span>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <Gamepad2 size={13} className="text-[#3E9BFF] shrink-0" />
+                                        <span>{t.platform} • {t.format}</span>
+                                      </div>
+                                    </div>
+
+                                    {effectiveSchedule && effectiveSchedule.length > 0 && (
+                                      <div className="rounded-2xl border border-emerald-500/20 bg-black/35 p-3 space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2 text-[10px] font-['JetBrains_Mono'] font-bold text-[#00FF88] uppercase tracking-wider">
+                                          <span>Calendrier des journées</span>
+                                          {nextIdx >= 0 && (
+                                            <span className="text-amber-300">
+                                              Prochaine : {effectiveSchedule[nextIdx].round}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="space-y-1">
+                                          {effectiveSchedule.map((day, dIdx) => {
+                                            const isNext = dIdx === nextIdx;
+                                            const isPassed = nextIdx > 0 && dIdx < nextIdx;
+                                            const isExpo = (day.timeOrPlace || "").toUpperCase().includes("EXPO");
+                                            return (
+                                              <div
+                                                key={`${t.id}-sched-${dIdx}`}
+                                                className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] font-['JetBrains_Mono'] ${
+                                                  isNext
+                                                    ? "border border-emerald-400/40 bg-emerald-500/15 text-white font-bold"
+                                                    : isExpo
+                                                    ? "border border-[#3E9BFF]/30 bg-[#3E9BFF]/10 text-[#8EC5FF]"
+                                                    : isPassed
+                                                    ? "bg-white/[0.02] text-slate-400"
+                                                    : "bg-white/[0.03] text-slate-200"
+                                                }`}
+                                              >
+                                                <span className="truncate">
+                                                  <span className={isNext ? "text-[#00FF88]" : "text-slate-400"}>
+                                                    {day.round}
+                                                  </span>{" "}
+                                                  <span>le {day.date}</span>
+                                                </span>
+                                                {day.timeOrPlace && (
+                                                  <span
+                                                    className={`shrink-0 font-bold ${
+                                                      isExpo
+                                                        ? "text-[#3E9BFF]"
+                                                        : isNext
+                                                        ? "text-[#00FF88]"
+                                                        : "text-amber-300"
+                                                    }`}
+                                                  >
+                                                    à {day.timeOrPlace}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                               {/* Slots Bar */}
                               <div className="space-y-1.5 font-['JetBrains_Mono'] text-xs">
@@ -4842,6 +4942,33 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                 <p>{viewingRulesTournament.eligibility || "Ouvert à tous les joueurs résidant au Cameroun."}</p>
               </div>
 
+              {(() => {
+                const modalSchedule =
+                  Array.isArray(viewingRulesTournament.schedule) && viewingRulesTournament.schedule.length > 0
+                    ? viewingRulesTournament.schedule
+                    : !isTournamentArchived(viewingRulesTournament)
+                    ? matchDisciplineSchedulePreset(viewingRulesTournament.game, viewingRulesTournament.title)?.rounds
+                    : undefined;
+                if (!modalSchedule || modalSchedule.length === 0) return null;
+                return (
+                  <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-2">
+                    <strong className="font-['Orbitron'] text-xs text-[#00FF88] block">
+                      CALENDRIER DES JOURNÉES :
+                    </strong>
+                    <ul className="space-y-1 font-['JetBrains_Mono'] text-[11px] text-slate-200">
+                      {modalSchedule.map((day, idx) => (
+                        <li key={idx} className="flex items-center justify-between gap-2">
+                          <span>{day.round} le {day.date}</span>
+                          <span className="text-amber-300 font-bold">
+                            {day.timeOrPlace ? `à ${day.timeOrPlace}` : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
+
               <div className="space-y-2">
                 <strong className="font-['Orbitron'] text-xs text-[#00FF88] block">RÈGLES DU JEU & FORMAT :</strong>
                 <ul className="space-y-2 list-disc list-inside text-slate-300">
@@ -4996,7 +5123,19 @@ export const EsportTab: React.FC<EsportTabProps> = ({
                 {/* WhatsApp */}
                 <a
                   href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
-                    `🏆 *HOUSE GAME ESPORT - REJOINS LE TOURNOI !*\n\n🎮 *${sharingTournament.title}*\n🎮 Jeu : ${sharingTournament.game} (${sharingTournament.platform})\n💰 Cash Prize Garanti : *${sharingTournament.cashPrize}*\n📅 Date : ${sharingTournament.date} (${sharingTournament.time})\n📍 Lieu : ${sharingTournament.location}\n🎟️ Inscription : ${sharingTournament.entryFee}\n\n👉 *Rejoins la compétition et réserve ta place directement ici :*\n${getTournamentShareUrl(sharingTournament.id)}`
+                    (() => {
+                      const sched =
+                        Array.isArray(sharingTournament.schedule) && sharingTournament.schedule.length > 0
+                          ? sharingTournament.schedule
+                          : !isTournamentArchived(sharingTournament)
+                          ? matchDisciplineSchedulePreset(sharingTournament.game, sharingTournament.title)?.rounds
+                          : undefined;
+                      const schedText =
+                        sched && sched.length > 0
+                          ? `\n📆 Calendrier :\n${sched.map((d) => `• ${formatScheduleLine(d)}`).join("\n")}\n`
+                          : "";
+                      return `🏆 *HOUSE GAME ESPORT - REJOINS LE TOURNOI !*\n\n🎮 *${sharingTournament.title}*\n🎮 Jeu : ${sharingTournament.game} (${sharingTournament.platform})\n💰 Cash Prize Garanti : *${sharingTournament.cashPrize}*\n📅 Date : ${sharingTournament.date} (${sharingTournament.time})${schedText}\n📍 Lieu : ${sharingTournament.location}\n🎟️ Inscription : ${sharingTournament.entryFee}\n\n👉 *Rejoins la compétition et réserve ta place directement ici :*\n${getTournamentShareUrl(sharingTournament.id)}`;
+                    })()
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"

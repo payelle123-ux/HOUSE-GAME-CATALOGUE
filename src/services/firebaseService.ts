@@ -771,6 +771,7 @@ export function subscribeToTournaments(
           status: d.status || "Inscriptions ouvertes",
           isArchived: typeof d.isArchived === "boolean" ? d.isArchived : undefined,
           archivedAt: typeof d.archivedAt === "number" && d.archivedAt > 0 ? d.archivedAt : undefined,
+          schedule: Array.isArray(d.schedule) ? d.schedule : undefined,
           createdAt: d.createdAt || Date.now(),
         });
       });

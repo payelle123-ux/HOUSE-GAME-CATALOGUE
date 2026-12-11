@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState, useCallback } from "react";
 import {
   Home,
   ShoppingBag,
@@ -18,6 +18,8 @@ import {
   BookOpen,
   Bot,
   BarChart3,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { CustomTab, NavTabId } from "../types";
 import { sfx } from "../services/soundEffects";
@@ -136,15 +138,78 @@ export const Navigation: React.FC<NavigationProps> = ({
     }
   };
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollButtons = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollButtons();
+    const handleResize = () => updateScrollButtons();
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [updateScrollButtons, customTabs.length, isAdmin, cartCount, pendingEsportCount]);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const activeEl = el.querySelector('[aria-current="page"]') as HTMLElement | null;
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      const timer = window.setTimeout(updateScrollButtons, 280);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeTab, updateScrollButtons]);
+
+  const scrollTabsBy = (delta: number) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: delta, behavior: "smooth" });
+  };
+
+  const handleWheelScroll = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      el.scrollLeft += e.deltaY;
+      updateScrollButtons();
+    }
+  };
+
   return (
     <nav
       id="main-navigation-bar"
       aria-label="Navigation principale"
       className="sticky top-[69px] z-30 border-b border-white/10 bg-[#0A0C14]/95 backdrop-blur-md"
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-3 sm:px-6">
-        {/* Scrollable Tab Container */}
-        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto py-2.5 scrollbar-none w-full">
+      <div className="mx-auto flex max-w-7xl items-center gap-1.5 px-2 sm:px-6">
+        {canScrollLeft && (
+          <button
+            type="button"
+            onClick={() => {
+              sfx.playClick();
+              scrollTabsBy(-240);
+            }}
+            aria-label="Faire défiler les onglets vers la gauche"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#121624] text-slate-300 hover:border-[#3E9BFF]/60 hover:text-white transition shadow-md cursor-pointer"
+          >
+            <ChevronLeft size={16} />
+          </button>
+        )}
+
+        {/* Scrollable Tab Container with Visible Horizontal Scrollbar */}
+        <div
+          ref={scrollContainerRef}
+          onScroll={updateScrollButtons}
+          onWheel={handleWheelScroll}
+          className="nav-tabs-scrollbar flex items-center gap-1.5 sm:gap-2 overflow-x-auto pt-2.5 pb-3 w-full"
+        >
           {/* Official Tabs */}
           {officialTabs.map((tab) => {
             const Icon = tab.icon;
@@ -252,6 +317,20 @@ export const Navigation: React.FC<NavigationProps> = ({
             </button>
           )}
         </div>
+
+        {canScrollRight && (
+          <button
+            type="button"
+            onClick={() => {
+              sfx.playClick();
+              scrollTabsBy(240);
+            }}
+            aria-label="Faire défiler les onglets vers la droite"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#121624] text-slate-300 hover:border-[#3E9BFF]/60 hover:text-white transition shadow-md cursor-pointer"
+          >
+            <ChevronRight size={16} />
+          </button>
+        )}
       </div>
     </nav>
   );

@@ -1076,6 +1076,7 @@ export default function App() {
         eligibility: data.eligibility || "",
         organizer: data.organizer || "House Game Esport",
         status: data.status || "Inscriptions ouvertes",
+        schedule: Array.isArray(data.schedule) ? data.schedule : undefined,
         createdAt: Date.now(),
       };
     }
