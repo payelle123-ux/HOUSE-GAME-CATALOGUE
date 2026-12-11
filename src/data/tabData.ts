@@ -83,44 +83,7 @@ export const INITIAL_HOME_CONTENT: HomeContent = {
       desc: "Service après-vente & support WhatsApp",
     },
   ],
-  partners: [
-    {
-      name: "Sony PlayStation",
-      category: "Consoles & Accessoires Officiels",
-      logo: "https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=150&auto=format&fit=crop&q=80",
-      tagline: "Partenaire matériel & tournois officiels",
-    },
-    {
-      name: "Microsoft Xbox",
-      category: "Consoles Series X/S",
-      logo: "https://images.unsplash.com/photo-1621259182978-fbf93132d53d?w=150&auto=format&fit=crop&q=80",
-      tagline: "Distribution certifiée & manettes officielles",
-    },
-    {
-      name: "Nintendo",
-      category: "Switch & Jeux Portables",
-      logo: "https://images.unsplash.com/photo-1578303512597-81e6cc155b3e?w=150&auto=format&fit=crop&q=80",
-      tagline: "Gamme nomade & univers familial",
-    },
-    {
-      name: "EA SPORTS",
-      category: "Éditeur de Jeux & Compétitions",
-      logo: "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=150&auto=format&fit=crop&q=80",
-      tagline: "Licences FC & circuits compétitifs",
-    },
-    {
-      name: "Starlink Pro",
-      category: "Connectivité Fibre Satellitaire",
-      logo: "https://images.unsplash.com/photo-1516849841032-87cbac4d88f7?w=150&auto=format&fit=crop&q=80",
-      tagline: "Réseau ultra-basse latence pour tournois en ligne",
-    },
-    {
-      name: "Vicky Custom Studio",
-      category: "Art & Personnalisation Gaming",
-      logo: "https://images.unsplash.com/photo-1600080972464-8e5f35f63d08?w=150&auto=format&fit=crop&q=80",
-      tagline: "Créations exclusives de manettes & coques d'art",
-    },
-  ],
+  partners: [],
   socialLinks: {
     facebook: "",
     instagram: "",

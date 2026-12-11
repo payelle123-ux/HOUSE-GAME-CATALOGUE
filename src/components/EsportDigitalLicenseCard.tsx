@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { EsportLicense } from "../types";
 import {
   ShieldCheck,
@@ -14,7 +14,11 @@ import {
   Edit3,
   Plus,
 } from "lucide-react";
-import { EsportPartnerLogo, generateSvgQrDataUri } from "../services/esportService";
+import {
+  EsportPartnerLogo,
+  generateSvgQrDataUri,
+  processPartnerLogoNoWhiteBg,
+} from "../services/esportService";
 
 interface EsportDigitalLicenseCardProps {
   license: EsportLicense;
@@ -33,6 +37,23 @@ const PartnerLogoTile: React.FC<{
 }> = ({ partner, index }) => {
   const [fitMode, setFitMode] = useState<"cover" | "contain">("contain");
   const [hasError, setHasError] = useState(false);
+  const [processedSrc, setProcessedSrc] = useState(partner.logoUrl);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHasError(false);
+    setProcessedSrc(partner.logoUrl);
+    if (partner.logoUrl) {
+      processPartnerLogoNoWhiteBg(partner.logoUrl).then((res) => {
+        if (!cancelled) {
+          setProcessedSrc(res.src || partner.logoUrl);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [partner.logoUrl]);
 
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
@@ -50,7 +71,7 @@ const PartnerLogoTile: React.FC<{
     >
       {!hasError ? (
         <img
-          src={partner.logoUrl}
+          src={processedSrc}
           alt={partner.name || `Logo partenaire ${index + 1}`}
           onLoad={handleLoad}
           onError={() => setHasError(true)}

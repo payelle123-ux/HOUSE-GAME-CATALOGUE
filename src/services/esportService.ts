@@ -456,6 +456,210 @@ function trimLogoCanvasBounds(srcCanvas: HTMLCanvasElement): HTMLCanvasElement {
 }
 
 /**
+ * Supprime proprement les fonds blancs uniformes connectés aux bords d'un logo (ex: fichiers JPG)
+ * par parcours BFS depuis le périmètre, avec adoucissement des bords et détection d'encre sombre.
+ */
+function analyzeAndStripWhiteLogoCanvas(srcCanvas: HTMLCanvasElement): {
+  canvas: HTMLCanvasElement;
+  changed: boolean;
+  isDarkInk: boolean;
+} {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  if (w < 8 || h < 8) {
+    return { canvas: srcCanvas, changed: false, isDarkInk: false };
+  }
+  const ctx = srcCanvas.getContext("2d");
+  if (!ctx) {
+    return { canvas: srcCanvas, changed: false, isDarkInk: false };
+  }
+
+  let imgData: ImageData;
+  try {
+    imgData = ctx.getImageData(0, 0, w, h);
+  } catch {
+    return { canvas: srcCanvas, changed: false, isDarkInk: false };
+  }
+
+  const data = imgData.data;
+  const total = w * h;
+
+  const isEdgeWhite = (idx4: number): boolean => {
+    const a = data[idx4 + 3];
+    if (a < 180) return false;
+    const r = data[idx4];
+    const g = data[idx4 + 1];
+    const b = data[idx4 + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    return min >= 224 && max - min <= 26;
+  };
+
+  // Sample perimeter pixels to check whether the logo sits on a solid white backdrop
+  let perimeterTotal = 0;
+  let perimeterWhite = 0;
+  for (let x = 0; x < w; x++) {
+    perimeterTotal += 2;
+    if (isEdgeWhite(x * 4)) perimeterWhite++;
+    if (isEdgeWhite(((h - 1) * w + x) * 4)) perimeterWhite++;
+  }
+  for (let y = 1; y < h - 1; y++) {
+    perimeterTotal += 2;
+    if (isEdgeWhite((y * w) * 4)) perimeterWhite++;
+    if (isEdgeWhite((y * w + (w - 1)) * 4)) perimeterWhite++;
+  }
+
+  let changed = false;
+  if (perimeterTotal > 0 && perimeterWhite / perimeterTotal >= 0.2) {
+    const visited = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    let head = 0;
+    let tail = 0;
+
+    const tryEnqueue = (pIdx: number) => {
+      if (visited[pIdx]) return;
+      if (isEdgeWhite(pIdx * 4)) {
+        visited[pIdx] = 1;
+        queue[tail++] = pIdx;
+      }
+    };
+
+    for (let x = 0; x < w; x++) {
+      tryEnqueue(x);
+      tryEnqueue((h - 1) * w + x);
+    }
+    for (let y = 1; y < h - 1; y++) {
+      tryEnqueue(y * w);
+      tryEnqueue(y * w + (w - 1));
+    }
+
+    while (head < tail) {
+      const pIdx = queue[head++];
+      const px = pIdx % w;
+      const py = (pIdx - px) / w;
+      data[pIdx * 4 + 3] = 0;
+      if (px > 0) tryEnqueue(pIdx - 1);
+      if (px + 1 < w) tryEnqueue(pIdx + 1);
+      if (py > 0) tryEnqueue(pIdx - w);
+      if (py + 1 < h) tryEnqueue(pIdx + w);
+    }
+
+    // Softly feather 1px anti-aliased neutral-light halo adjacent to cleared pixels
+    if (tail > 0) {
+      changed = true;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const pIdx = y * w + x;
+          if (visited[pIdx]) continue;
+          const idx4 = pIdx * 4;
+          const a = data[idx4 + 3];
+          if (a === 0) continue;
+          const touchesBg =
+            (x > 0 && visited[pIdx - 1] === 1) ||
+            (x + 1 < w && visited[pIdx + 1] === 1) ||
+            (y > 0 && visited[pIdx - w] === 1) ||
+            (y + 1 < h && visited[pIdx + w] === 1);
+          if (!touchesBg) continue;
+          const r = data[idx4];
+          const g = data[idx4 + 1];
+          const b = data[idx4 + 2];
+          const min = Math.min(r, g, b);
+          const max = Math.max(r, g, b);
+          if (min >= 185 && max - min <= 30) {
+            const factor = Math.max(0, Math.min(1, (240 - min) / 55));
+            data[idx4 + 3] = Math.round(a * factor);
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+  }
+
+  // Detect whether visible foreground strokes are predominantly dark ink
+  let visCount = 0;
+  let lumSum = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] >= 48) {
+      visCount++;
+      lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+  }
+  const avgLum = visCount > 0 ? lumSum / visCount : 128;
+  const isDarkInk = visCount > 0 && avgLum < 72;
+
+  const trimmed = changed ? trimLogoCanvasBounds(srcCanvas) : srcCanvas;
+  return { canvas: trimmed, changed, isDarkInk };
+}
+
+const processedPartnerLogoCache = new Map<
+  string,
+  { src: string; isDarkInk: boolean }
+>();
+
+export function processPartnerLogoNoWhiteBg(
+  src: string
+): Promise<{ src: string; isDarkInk: boolean }> {
+  const cleanSrc = (src || "").trim();
+  if (!cleanSrc) return Promise.resolve({ src: "", isDarkInk: false });
+  if (cleanSrc.startsWith("data:image/svg+xml")) {
+    return Promise.resolve({ src: cleanSrc, isDarkInk: false });
+  }
+  const cached = processedPartnerLogoCache.get(cleanSrc);
+  if (cached) return Promise.resolve(cached);
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (!cleanSrc.startsWith("data:")) {
+      img.crossOrigin = "anonymous";
+    }
+    img.onload = () => {
+      try {
+        const maxDim = 520;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w <= 0 || h <= 0) {
+          resolve({ src: cleanSrc, isDarkInk: false });
+          return;
+        }
+        if (w > h && w > maxDim) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else if (h >= w && h > maxDim) {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, w);
+        canvas.height = Math.max(1, h);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve({ src: cleanSrc, isDarkInk: false });
+          return;
+        }
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const { canvas: outCanvas, changed, isDarkInk } =
+          analyzeAndStripWhiteLogoCanvas(canvas);
+        let outSrc = cleanSrc;
+        if (changed) {
+          const webp = outCanvas.toDataURL("image/webp", 0.9);
+          outSrc = webp.startsWith("data:image/webp")
+            ? webp
+            : outCanvas.toDataURL("image/png");
+        }
+        const res = { src: outSrc, isDarkInk };
+        processedPartnerLogoCache.set(cleanSrc, res);
+        resolve(res);
+      } catch {
+        resolve({ src: cleanSrc, isDarkInk: false });
+      }
+    };
+    img.onerror = () => resolve({ src: cleanSrc, isDarkInk: false });
+    img.src = cleanSrc;
+  });
+}
+
+/**
  * Compresse et recadre proprement un logo en préservant le canal alpha transparent (WebP alpha compact / PNG fallback).
  */
 export function compressLogoPreservingAlpha(
@@ -495,7 +699,10 @@ export function compressLogoPreservingAlpha(
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-        const finalCanvas = trimBorders ? trimLogoCanvasBounds(canvas) : canvas;
+        const strippedCanvas = trimBorders
+          ? analyzeAndStripWhiteLogoCanvas(canvas).canvas
+          : canvas;
+        const finalCanvas = trimBorders ? trimLogoCanvasBounds(strippedCanvas) : strippedCanvas;
         const webpData = finalCanvas.toDataURL("image/webp", 0.88);
         if (webpData.startsWith("data:image/webp")) {
           resolve(webpData);

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
   ShoppingBag,
   Wrench,
@@ -22,6 +22,7 @@ import {
   Globe,
   Share2,
   Link as LinkIcon,
+  ShieldCheck,
 } from "lucide-react";
 import {
   HomeContent,
@@ -32,7 +33,17 @@ import {
 } from "../types";
 import { OFFICIAL_BANNER_SRC } from "../data/logo";
 import { compressImage } from "../services/storage";
-import { compressLogoPreservingAlpha } from "../services/esportService";
+import {
+  compressLogoPreservingAlpha,
+  DEFAULT_ESPORT_BANNER_CONFIG,
+  EsportBannerConfig,
+  EsportPartnerLogo,
+  loadEsportBannerConfig,
+  normalizePartnerLogos,
+  processPartnerLogoNoWhiteBg,
+  saveEsportBannerConfigCloud,
+  subscribeToEsportBannerConfig,
+} from "../services/esportService";
 import { AnimatedCounter } from "./AnimatedCounter";
 import { GamingParticles } from "./GamingParticles";
 import { ScrollReveal } from "./ScrollReveal";
@@ -47,6 +58,78 @@ interface HomeTabProps {
   onUpdateBannerImage?: (newUrl: string) => Promise<void> | void;
   onSaveHomeContent?: (updated: HomeContent) => Promise<void> | void;
 }
+
+const formatOfficialPartnerName = (rawName: string, index: number): string => {
+  const withoutExt = (rawName || "")
+    .trim()
+    .replace(/\.(png|jpe?g|webp|svg|gif)$/i, "")
+    .trim();
+  const withoutLogoPrefix = withoutExt.replace(/^logo[\s_-]+/i, "").trim();
+  if (
+    !withoutLogoPrefix ||
+    /^(photo|img|image|capture|screenshot|sans[\s_-]*titre|untitled)[\s_-]*[\d_-]*$/i.test(
+      withoutLogoPrefix
+    )
+  ) {
+    return `Partenaire Officiel 0${index + 1}`;
+  }
+  return withoutLogoPrefix;
+};
+
+const OfficialPartnerLogoFrame: React.FC<{
+  logoUrl: string;
+  displayName: string;
+  className?: string;
+}> = ({ logoUrl, displayName, className = "w-full h-28 sm:h-36 p-4" }) => {
+  const [processedSrc, setProcessedSrc] = useState(logoUrl);
+  const [isDarkInk, setIsDarkInk] = useState(false);
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHasError(false);
+    setProcessedSrc(logoUrl);
+    setIsDarkInk(false);
+    if (logoUrl) {
+      processPartnerLogoNoWhiteBg(logoUrl).then((res) => {
+        if (!cancelled) {
+          setProcessedSrc(res.src || logoUrl);
+          setIsDarkInk(res.isDarkInk);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [logoUrl]);
+
+  return (
+    <div
+      className={`rounded-xl border border-white/10 bg-gradient-to-br from-slate-200/[0.06] via-slate-300/[0.03] to-transparent flex items-center justify-center overflow-hidden ${className}`}
+    >
+      {!hasError && processedSrc ? (
+        <img
+          src={processedSrc}
+          alt={`Logo ${displayName} - Partenaire officiel HOUSE GAME`}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setHasError(true)}
+          className={`max-h-full max-w-full w-auto h-auto object-contain transition-transform duration-200 group-hover:scale-105 ${
+            isDarkInk
+              ? "drop-shadow-[0_0_8px_rgba(255,255,255,0.75)]"
+              : "drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
+          }`}
+        />
+      ) : (
+        <div className="flex flex-col items-center gap-1.5 text-slate-400">
+          <Award size={28} />
+          <span className="font-['Orbitron'] text-xs font-bold">{displayName}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const normalizeExternalUrl = (url?: string): string => {
   const trimmed = (url || "").trim();
@@ -107,6 +190,29 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const [partnerToDeleteIdx, setPartnerToDeleteIdx] = useState<number | null>(null);
   const partnerLogoInputRef = useRef<HTMLInputElement>(null);
 
+  // Official License Partners synced with Esport player licenses
+  const [esportBannerConfig, setEsportBannerConfig] = useState<EsportBannerConfig>(() =>
+    loadEsportBannerConfig()
+  );
+  const [isLicensePartnersModalOpen, setIsLicensePartnersModalOpen] = useState(false);
+  const [modalLicensePartners, setModalLicensePartners] = useState<
+    [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo]
+  >(() => normalizePartnerLogos(loadEsportBannerConfig().partnerLogos));
+  const [licensePartnersSaving, setLicensePartnersSaving] = useState(false);
+  const [uploadingLicensePartnerIdx, setUploadingLicensePartnerIdx] = useState<number | null>(null);
+  const licensePartnerFileRefs = [
+    useRef<HTMLInputElement>(null),
+    useRef<HTMLInputElement>(null),
+    useRef<HTMLInputElement>(null),
+  ];
+
+  useEffect(() => {
+    const unsub = subscribeToEsportBannerConfig((cfg) => {
+      setEsportBannerConfig(cfg);
+    });
+    return () => unsub();
+  }, []);
+
   // Social Links Modal State
   const [isSocialModalOpen, setIsSocialModalOpen] = useState(false);
   const [socialForm, setSocialForm] = useState<SocialPlatforms>({
@@ -130,6 +236,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
   const currentBanner = homeContent.bannerImage || OFFICIAL_BANNER_SRC;
   const partners = Array.isArray(homeContent.partners) ? homeContent.partners : [];
+  const customHomePartners = partners.filter(
+    (p) => Boolean(p?.logo && !p.logo.includes("images.unsplash.com"))
+  );
+  const officialLicensePartners = normalizePartnerLogos(esportBannerConfig.partnerLogos)
+    .map((slot, index) => ({ ...slot, slotIndex: index }))
+    .filter((slot) => Boolean(slot.logoUrl && slot.logoUrl.trim()));
   const socialLinks = homeContent.socialLinks || {};
 
   const processAndSaveImage = async (imageUrl: string) => {
@@ -294,6 +406,62 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       partners: updatedPartners,
     });
     setPartnerToDeleteIdx(null);
+  };
+
+  const openLicensePartnersModal = () => {
+    sfx.playClick();
+    setModalLicensePartners(normalizePartnerLogos(esportBannerConfig.partnerLogos));
+    setIsLicensePartnersModalOpen(true);
+  };
+
+  const handleUploadLicensePartnerLogo = async (
+    slotIdx: 0 | 1 | 2,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLicensePartnerIdx(slotIdx);
+    try {
+      const dataUri = await compressLogoPreservingAlpha(file, 480);
+      setModalLicensePartners((prev) => {
+        const next: [EsportPartnerLogo, EsportPartnerLogo, EsportPartnerLogo] = [
+          { ...prev[0] },
+          { ...prev[1] },
+          { ...prev[2] },
+        ];
+        next[slotIdx] = {
+          ...next[slotIdx],
+          logoUrl: dataUri,
+          name: next[slotIdx].name || file.name.replace(/\.[^.]+$/, ""),
+        };
+        return next;
+      });
+    } catch {
+      // ignore invalid file
+    } finally {
+      setUploadingLicensePartnerIdx(null);
+      if (licensePartnerFileRefs[slotIdx]?.current) {
+        licensePartnerFileRefs[slotIdx].current!.value = "";
+      }
+    }
+  };
+
+  const handleSaveLicensePartners = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLicensePartnersSaving(true);
+    try {
+      const updated: EsportBannerConfig = {
+        ...DEFAULT_ESPORT_BANNER_CONFIG,
+        ...esportBannerConfig,
+        partnerLogos: normalizePartnerLogos(modalLicensePartners),
+      };
+      setEsportBannerConfig(updated);
+      await saveEsportBannerConfigCloud(updated);
+      sfx.playSuccess();
+      setIsLicensePartnersModalOpen(false);
+    } finally {
+      setLicensePartnersSaving(false);
+    }
   };
 
   // ==================== SOCIAL LINKS HANDLERS ====================
@@ -577,6 +745,203 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       </section>
 
+      {/* ========================================================= */}
+      {/* SECTION : NOS PARTENAIRES OFFICIELS (LICENCES JOUEURS)    */}
+      {/* ========================================================= */}
+      <section id="home-partners-section">
+        <ScrollReveal direction="up" delay={50}>
+          <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-b from-[#131826] via-[#0E121B] to-[#0B0E17] p-6 sm:p-8 space-y-6 shadow-[0_14px_40px_rgba(0,0,0,0.45)] hud-box">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-white/10 pb-5">
+              <div className="space-y-1.5 max-w-2xl">
+                <div className="inline-flex items-center gap-2 font-['JetBrains_Mono'] text-xs text-amber-400 font-bold">
+                  <Award size={16} />
+                  <span>PARTENAIRES OFFICIELS HOUSE GAME</span>
+                </div>
+                <h2 className="font-['Orbitron'] text-xl sm:text-2xl lg:text-3xl font-bold text-white text-balance">
+                  Nos Partenaires Officiels
+                </h2>
+                <p className="font-['Chakra_Petch'] text-sm text-slate-300 leading-relaxed">
+                  Les marques et partenaires officiels qui soutiennent HOUSE GAME et figurent sur l'ensemble des licences numériques certifiées de nos joueurs.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfx.playClick();
+                    onNavigateTab("esport");
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-white hover:border-[#3E9BFF]/60 hover:bg-[#3E9BFF]/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ShieldCheck size={15} className="text-emerald-400" />
+                  <span>Voir les licences joueurs</span>
+                </button>
+
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={openLicensePartnersModal}
+                      id="home-manage-official-partners-btn"
+                      className="gaming-btn flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 hover:bg-amber-500 hover:text-black transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Edit3 size={14} />
+                      <span>Gérer les logos officiels</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openAddPartnerModal}
+                      id="home-add-partner-btn"
+                      className="gaming-btn flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-slate-200 hover:border-amber-400/50 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus size={14} />
+                      <span>Autre partenaire</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {officialLicensePartners.length === 0 && customHomePartners.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/15 bg-[#12151E]/60 p-8 text-center space-y-3">
+                <Award size={30} className="mx-auto text-amber-400/70" />
+                <p className="font-['Orbitron'] text-sm font-bold text-white">
+                  Partenaires officiels en cours de synchronisation
+                </p>
+                <p className="font-['Chakra_Petch'] text-xs text-[#7C8798] max-w-md mx-auto">
+                  Les logos des partenaires officiels présents sur les licences des joueurs apparaîtront ici automatiquement.
+                </p>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={openLicensePartnersModal}
+                    className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 font-['JetBrains_Mono'] text-xs font-bold text-black hover:bg-amber-400 transition cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Configurer les partenaires officiels</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {officialLicensePartners.length > 0 && (
+                  <div
+                    className={`grid gap-5 sm:gap-6 ${
+                      officialLicensePartners.length === 1
+                        ? "grid-cols-1 max-w-md mx-auto"
+                        : officialLicensePartners.length === 2
+                        ? "grid-cols-1 sm:grid-cols-2 max-w-3xl mx-auto"
+                        : "grid-cols-1 sm:grid-cols-3"
+                    }`}
+                  >
+                    {officialLicensePartners.map((partner) => {
+                      const displayName = formatOfficialPartnerName(
+                        partner.name,
+                        partner.slotIndex
+                      );
+                      return (
+                        <div
+                          key={`official-license-partner-${partner.slotIndex}`}
+                          className="group relative rounded-2xl border border-amber-400/25 bg-[#151B29] p-5 sm:p-6 flex flex-col items-center text-center transition-all duration-200 hover:-translate-y-1 hover:border-amber-400/70 hover:shadow-[0_14px_30px_rgba(245,158,11,0.16)]"
+                        >
+                          <OfficialPartnerLogoFrame
+                            logoUrl={partner.logoUrl}
+                            displayName={displayName}
+                          />
+
+                          <h3 className="mt-4 font-['Orbitron'] text-sm sm:text-base font-bold text-white tracking-wide line-clamp-1">
+                            {displayName}
+                          </h3>
+
+                          <p className="mt-1 font-['JetBrains_Mono'] text-[11px] text-amber-300/90">
+                            Partenaire Officiel · Licences Joueurs
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {customHomePartners.length > 0 && (
+                  <div className="pt-4 border-t border-white/10">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {partners.map((partner, pIdx) => {
+                        if (!partner?.logo || partner.logo.includes("images.unsplash.com")) {
+                          return null;
+                        }
+                        const partnerUrl = normalizeExternalUrl(partner.websiteUrl);
+                        return (
+                          <div
+                            key={partner.id || `${partner.name}-${pIdx}`}
+                            className="relative p-4 rounded-xl border border-white/10 bg-[#141824] hover:border-amber-400/50 transition-all flex flex-col items-center text-center group card-gaming-interactive"
+                          >
+                            {isAdmin && (
+                              <div className="absolute top-2 right-2 flex items-center gap-1 z-10 opacity-90 group-hover:opacity-100">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPartnerModal(partner, pIdx)}
+                                  title="Modifier ce partenaire"
+                                  className="p-1.5 rounded-lg bg-[#0B0E17]/90 border border-white/15 text-[#3E9BFF] hover:bg-[#3E9BFF] hover:text-white transition cursor-pointer"
+                                >
+                                  <Edit3 size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPartnerToDeleteIdx(pIdx)}
+                                  title="Supprimer ce partenaire"
+                                  className="p-1.5 rounded-lg bg-[#0B0E17]/90 border border-white/15 text-red-400 hover:bg-red-500 hover:text-white transition cursor-pointer"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            )}
+
+                            <OfficialPartnerLogoFrame
+                              logoUrl={partner.logo}
+                              displayName={partner.name}
+                              className="w-24 h-24 p-2.5 mb-3"
+                            />
+
+                            <span className="font-['Orbitron'] text-xs sm:text-sm font-bold text-white line-clamp-1">
+                              {partner.name}
+                            </span>
+
+                            {partner.category && (
+                              <span className="text-[10px] font-['JetBrains_Mono'] text-amber-300/90 line-clamp-1 mt-1">
+                                {partner.category}
+                              </span>
+                            )}
+
+                            {partner.tagline && (
+                              <span className="text-[11px] font-['Chakra_Petch'] text-[#7C8798] line-clamp-2 mt-1">
+                                {partner.tagline}
+                              </span>
+                            )}
+
+                            {partnerUrl && (
+                              <a
+                                href={partnerUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-2.5 inline-flex items-center gap-1 text-[10px] font-['JetBrains_Mono'] text-[#3E9BFF] hover:text-white transition"
+                              >
+                                <Globe size={11} />
+                                <span>Visiter</span>
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </ScrollReveal>
+      </section>
+
       {/* Stats Counter Bar */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         {homeContent.stats?.map((stat, idx) => (
@@ -585,7 +950,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               onMouseEnter={() => sfx.playHover()}
               className="group relative overflow-hidden rounded-xl border border-white/10 bg-[#0E121B] p-4 sm:p-5 transition-all duration-300 hover:border-[#3E9BFF]/60 hover:bg-[#121723] hover:-translate-y-1 hover:shadow-[0_8px_25px_rgba(62,155,255,0.2)] hud-box h-full flex flex-col justify-between"
             >
-              <div className="font-['Orbitron'] text-2xl sm:text-3xl font-black text-white group-hover:text-[#3E9BFF] transition-colors">
+              <div className="font-['Orbitron'] text-2xl sm:text-3xl font-black text-white group-hover:text-[#3E9BFF] transition-colors tabular-nums">
                 <AnimatedCounter value={stat.value} />
               </div>
               <div className="font-['JetBrains_Mono'] text-xs font-bold text-[#FF4438] mt-1">
@@ -597,138 +962,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             </div>
           </ScrollReveal>
         ))}
-      </section>
-
-      {/* ========================================================= */}
-      {/* SECTION : NOS PARTENAIRES (LOGOS & NOMS ADMINISTRABLES)   */}
-      {/* ========================================================= */}
-      <section id="home-partners-section">
-        <ScrollReveal direction="up" delay={60}>
-          <div className="rounded-2xl border border-white/10 bg-[#0E121B] p-6 sm:p-8 space-y-6 hud-box">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/10 pb-5">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 font-['JetBrains_Mono'] text-xs text-amber-400 font-bold">
-                  <Award size={16} />
-                  <span>NOS PARTENAIRES</span>
-                </div>
-                <h2 className="font-['Orbitron'] text-xl sm:text-2xl font-bold text-white">
-                  Des alliances avec les leaders de l'industrie
-                </h2>
-                <p className="font-['Chakra_Petch'] text-xs sm:text-sm text-[#7C8798]">
-                  Équipementiers officiels, sponsors e-sport et partenaires stratégiques qui soutiennent l'écosystème HOUSE GAME.
-                </p>
-              </div>
-
-              {isAdmin && (
-                <button
-                  onClick={openAddPartnerModal}
-                  id="home-add-partner-btn"
-                  className="gaming-btn flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 hover:bg-amber-500 hover:text-black transition cursor-pointer shrink-0"
-                >
-                  <Plus size={15} />
-                  <span>Ajouter un partenaire</span>
-                </button>
-              )}
-            </div>
-
-            {partners.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/15 bg-[#12151E]/60 p-8 text-center space-y-3">
-                <Award size={30} className="mx-auto text-amber-400/70" />
-                <p className="font-['Orbitron'] text-sm font-bold text-white">
-                  Aucun partenaire enregistré pour le moment
-                </p>
-                <p className="font-['Chakra_Petch'] text-xs text-[#7C8798] max-w-md mx-auto">
-                  Les logos et noms des partenaires officiels s'afficheront ici dès leur ajout.
-                </p>
-                {isAdmin && (
-                  <button
-                    onClick={openAddPartnerModal}
-                    className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 font-['JetBrains_Mono'] text-xs font-bold text-black hover:bg-amber-400 transition cursor-pointer"
-                  >
-                    <Plus size={14} />
-                    <span>Ajouter le premier partenaire</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {partners.map((partner, pIdx) => {
-                  const partnerUrl = normalizeExternalUrl(partner.websiteUrl);
-                  return (
-                    <div
-                      key={partner.id || `${partner.name}-${pIdx}`}
-                      className="relative p-4 rounded-xl border border-white/10 bg-[#141824] hover:border-amber-400/50 transition-all flex flex-col items-center text-center group card-gaming-interactive"
-                    >
-                      {isAdmin && (
-                        <div className="absolute top-2 right-2 flex items-center gap-1 z-10 opacity-90 group-hover:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => openEditPartnerModal(partner, pIdx)}
-                            title="Modifier ce partenaire"
-                            className="p-1.5 rounded-lg bg-[#0B0E17]/90 border border-white/15 text-[#3E9BFF] hover:bg-[#3E9BFF] hover:text-white transition cursor-pointer"
-                          >
-                            <Edit3 size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPartnerToDeleteIdx(pIdx)}
-                            title="Supprimer ce partenaire"
-                            className="p-1.5 rounded-lg bg-[#0B0E17]/90 border border-white/15 text-red-400 hover:bg-red-500 hover:text-white transition cursor-pointer"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="w-20 h-20 rounded-xl bg-white/95 p-2 mb-3 border border-white/15 shadow-inner flex items-center justify-center overflow-hidden">
-                        {partner.logo ? (
-                          <img
-                            src={partner.logo}
-                            alt={`Logo partenaire ${partner.name} - HOUSE GAME Cameroun`}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
-                          />
-                        ) : (
-                          <Award size={28} className="text-slate-400" />
-                        )}
-                      </div>
-
-                      <span className="font-['Orbitron'] text-xs sm:text-sm font-bold text-white line-clamp-1">
-                        {partner.name}
-                      </span>
-
-                      {partner.category && (
-                        <span className="text-[10px] font-['JetBrains_Mono'] text-amber-300/90 line-clamp-1 mt-1">
-                          {partner.category}
-                        </span>
-                      )}
-
-                      {partner.tagline && (
-                        <span className="text-[11px] font-['Chakra_Petch'] text-[#7C8798] line-clamp-2 mt-1">
-                          {partner.tagline}
-                        </span>
-                      )}
-
-                      {partnerUrl && (
-                        <a
-                          href={partnerUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-2.5 inline-flex items-center gap-1 text-[10px] font-['JetBrains_Mono'] text-[#3E9BFF] hover:text-white transition"
-                        >
-                          <Globe size={11} />
-                          <span>Visiter</span>
-                        </a>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </ScrollReveal>
       </section>
 
       {/* ========================================================= */}
@@ -1132,12 +1365,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <div>
                 <label className="block text-[#A0AEC0] mb-1">Logo du partenaire * :</label>
                 <div className="flex items-center gap-3">
-                  <div className="w-16 h-16 rounded-xl bg-white/95 border border-white/20 p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+                  <div className="w-16 h-16 rounded-xl bg-[#141824] border border-white/20 p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
                     {partnerForm.logo ? (
-                      <img
-                        src={partnerForm.logo}
-                        alt="Aperçu logo"
-                        className="w-full h-full object-contain"
+                      <OfficialPartnerLogoFrame
+                        logoUrl={partnerForm.logo}
+                        displayName={partnerForm.name || "Aperçu"}
+                        className="w-full h-full p-0.5 border-0 bg-transparent"
                       />
                     ) : (
                       <ImageIcon size={22} className="text-slate-400" />
@@ -1359,6 +1592,159 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 >
                   {socialSaving && <Loader2 size={14} className="animate-spin" />}
                   <span>Enregistrer les liens</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL 6 : GÉRER LES 3 PARTENAIRES OFFICIELS DES LICENCES   */}
+      {/* ========================================================= */}
+      {isLicensePartnersModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm animate-fadeIn overflow-y-auto"
+          onClick={() => {
+            if (!licensePartnersSaving) setIsLicensePartnersModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-amber-400/40 bg-[#12151E] p-6 shadow-2xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2.5">
+                <Award size={18} className="text-amber-400" />
+                <div>
+                  <h3 className="font-['Orbitron'] text-sm sm:text-base font-bold text-white">
+                    PARTENAIRES OFFICIELS (ACCUEIL & LICENCES)
+                  </h3>
+                  <p className="font-['Chakra_Petch'] text-xs text-slate-400">
+                    Synchronisés automatiquement entre la page d'accueil et toutes les cartes de licences des joueurs.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={licensePartnersSaving}
+                onClick={() => setIsLicensePartnersModalOpen(false)}
+                className="text-slate-400 hover:text-white transition"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLicensePartners} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                {([0, 1, 2] as const).map((idx) => {
+                  const slot = modalLicensePartners[idx];
+                  return (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-white/10 bg-[#161B26] p-3.5 space-y-3 flex flex-col justify-between"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-['Orbitron'] text-xs font-bold text-amber-300">
+                          PARTENAIRE {idx + 1}
+                        </span>
+                        {slot.logoUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalLicensePartners((prev) => {
+                                const next: [
+                                  EsportPartnerLogo,
+                                  EsportPartnerLogo,
+                                  EsportPartnerLogo
+                                ] = [{ ...prev[0] }, { ...prev[1] }, { ...prev[2] }];
+                                next[idx] = { name: "", logoUrl: "" };
+                                return next;
+                              })
+                            }
+                            className="text-[10px] font-['JetBrains_Mono'] text-rose-400 hover:text-rose-300 cursor-pointer"
+                          >
+                            Retirer
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="h-24 rounded-lg border border-dashed border-white/20 bg-[#0F131C] flex items-center justify-center overflow-hidden p-2">
+                        {slot.logoUrl ? (
+                          <OfficialPartnerLogoFrame
+                            logoUrl={slot.logoUrl}
+                            displayName={slot.name || `Partenaire ${idx + 1}`}
+                            className="w-full h-full p-1 border-0 bg-transparent"
+                          />
+                        ) : (
+                          <span className="font-['JetBrains_Mono'] text-[10px] text-slate-500 text-center">
+                            Aucun logo
+                          </span>
+                        )}
+                      </div>
+
+                      <input
+                        ref={licensePartnerFileRefs[idx]}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleUploadLicensePartnerLogo(idx, e)}
+                      />
+
+                      <button
+                        type="button"
+                        disabled={uploadingLicensePartnerIdx === idx}
+                        onClick={() => licensePartnerFileRefs[idx].current?.click()}
+                        className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-amber-500/20 border border-amber-400/40 hover:bg-amber-500 hover:text-black px-3 py-2 font-['JetBrains_Mono'] text-[11px] font-bold text-amber-300 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Upload size={12} />
+                        <span>
+                          {uploadingLicensePartnerIdx === idx
+                            ? "Import..."
+                            : slot.logoUrl
+                            ? "Changer logo"
+                            : "Importer logo"}
+                        </span>
+                      </button>
+
+                      <input
+                        type="text"
+                        value={slot.name}
+                        onChange={(e) =>
+                          setModalLicensePartners((prev) => {
+                            const next: [
+                              EsportPartnerLogo,
+                              EsportPartnerLogo,
+                              EsportPartnerLogo
+                            ] = [{ ...prev[0] }, { ...prev[1] }, { ...prev[2] }];
+                            next[idx] = { ...next[idx], name: e.target.value };
+                            return next;
+                          })
+                        }
+                        placeholder={`Nom partenaire ${idx + 1}`}
+                        className="w-full rounded-lg border border-white/10 bg-[#0F131C] px-2.5 py-2 font-['JetBrains_Mono'] text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 border-t border-white/10 pt-4">
+                <button
+                  type="button"
+                  disabled={licensePartnersSaving}
+                  onClick={() => setIsLicensePartnersModalOpen(false)}
+                  className="rounded-lg px-4 py-2 font-['JetBrains_Mono'] text-xs text-slate-400 hover:text-white"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={licensePartnersSaving}
+                  className="flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 font-['JetBrains_Mono'] text-xs font-bold text-black hover:bg-amber-400 transition disabled:opacity-50 cursor-pointer"
+                >
+                  {licensePartnersSaving && <Loader2 size={14} className="animate-spin" />}
+                  <span>Enregistrer & Synchroniser</span>
                 </button>
               </div>
             </form>
