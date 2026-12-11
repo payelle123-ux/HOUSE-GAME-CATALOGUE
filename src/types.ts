@@ -434,6 +434,8 @@ export interface ActivitiesBannerInfo {
 
 export type AiRoleName = "super_admin" | "ai_editor" | "marketing_manager" | "viewer";
 
+export type WhatsappBridgeProvider = "auto" | "whapi" | "evolution" | "greenapi" | "make_n8n";
+
 export interface AiConfig {
   id: string;
   enabled: boolean;
@@ -442,6 +444,9 @@ export interface AiConfig {
   personalityTone: "dynamique_pro" | "expert_gaming" | "conseiller_commercial";
   fallbackWhatsappMessage: string;
   whatsappGroupInviteUrl?: string;
+  autoPublishWhatsappOnApprove?: boolean;
+  whatsappBridgeProvider?: WhatsappBridgeProvider;
+  whatsappGroupName?: string;
   updatedAt: number;
   updatedBy?: string;
 }
@@ -515,6 +520,10 @@ export interface AiMarketingCampaign {
   status: AiMarketingCampaignStatus;
   scheduledFor?: string;
   publishedAt?: number;
+  autoPublishStatus?: "idle" | "sent" | "failed" | "skipped";
+  autoPublishProvider?: string;
+  autoPublishError?: string;
+  externalMessageId?: string;
   createdAt: number;
   updatedAt: number;
   createdBy?: string;

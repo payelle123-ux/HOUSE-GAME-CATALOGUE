@@ -35,6 +35,9 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   fallbackWhatsappMessage:
     "Cette information précise n'est pas encore renseignée dans notre base officielle. Tu peux contacter directement notre équipe sur WhatsApp pour une réponse immédiate !",
   whatsappGroupInviteUrl: "",
+  autoPublishWhatsappOnApprove: true,
+  whatsappBridgeProvider: "auto",
+  whatsappGroupName: "",
   updatedAt: Date.now(),
   updatedBy: "system",
 };
@@ -203,6 +206,9 @@ export async function saveAiConfigCloud(config: AiConfig): Promise<void> {
     personalityTone: config.personalityTone || "dynamique_pro",
     fallbackWhatsappMessage: String(config.fallbackWhatsappMessage || "").slice(0, 800),
     whatsappGroupInviteUrl: String(config.whatsappGroupInviteUrl || "").slice(0, 500),
+    autoPublishWhatsappOnApprove: config.autoPublishWhatsappOnApprove !== false,
+    whatsappBridgeProvider: config.whatsappBridgeProvider || "auto",
+    whatsappGroupName: String(config.whatsappGroupName || "").slice(0, 120),
     updatedAt: Date.now(),
     updatedBy: String(config.updatedBy || "admin").slice(0, 120),
   });
@@ -511,6 +517,16 @@ export async function saveAiCampaignCloud(campaign: AiMarketingCampaign): Promis
     status: campaign.status || "draft",
     scheduledFor: campaign.scheduledFor ? String(campaign.scheduledFor).slice(0, 80) : undefined,
     publishedAt: campaign.publishedAt,
+    autoPublishStatus: campaign.autoPublishStatus,
+    autoPublishProvider: campaign.autoPublishProvider
+      ? String(campaign.autoPublishProvider).slice(0, 60)
+      : undefined,
+    autoPublishError: campaign.autoPublishError
+      ? String(campaign.autoPublishError).slice(0, 500)
+      : undefined,
+    externalMessageId: campaign.externalMessageId
+      ? String(campaign.externalMessageId).slice(0, 180)
+      : undefined,
     createdAt: campaign.createdAt || now,
     updatedAt: now,
     createdBy: campaign.createdBy ? String(campaign.createdBy).slice(0, 120) : undefined,
@@ -703,7 +719,7 @@ export async function sendChatToAi(params: {
   currentTab: NavTabId;
 }): Promise<AiChatApiResponse> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 45000);
+  const timeoutId = setTimeout(() => controller.abort(), 60000);
   try {
     const res = await fetch("/api/ai/chat", {
       method: "POST",
@@ -722,6 +738,47 @@ export async function sendChatToAi(params: {
   }
 }
 
+export interface MarketingClientContext {
+  shopInfo?: {
+    name?: string;
+    slogan?: string;
+    address?: string;
+    city?: string;
+    openingHours?: string;
+    whatsapp?: string;
+    currency?: string;
+  };
+  products?: Array<{
+    id: string;
+    name: string;
+    category?: string;
+    price: number | string;
+    originalPrice?: number | string;
+    description?: string;
+    inStock?: boolean;
+  }>;
+  tournaments?: Array<{
+    id: string;
+    title: string;
+    game: string;
+    cashPrize: string;
+    entryFee: string;
+    date: string;
+    time: string;
+    location: string;
+    isArchived?: boolean;
+    schedule?: Array<{ round: string; date: string; timeOrPlace: string }>;
+  }>;
+  events?: Array<{
+    id: string;
+    title: string;
+    date: string;
+    time: string;
+    location: string;
+    entry: string;
+  }>;
+}
+
 export async function generateMarketingCampaignAi(params: {
   channel: AiMarketingChannel;
   objective: AiMarketingObjective;
@@ -730,6 +787,7 @@ export async function generateMarketingCampaignAi(params: {
   selectedProductIds?: string[];
   selectedTournamentIds?: string[];
   selectedEventIds?: string[];
+  clientContext?: MarketingClientContext;
 }): Promise<{
   title: string;
   content: string;
@@ -737,7 +795,7 @@ export async function generateMarketingCampaignAi(params: {
   linkedEntityLabel: string;
 }> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 45000);
+  const timeoutId = setTimeout(() => controller.abort(), 70000);
   try {
     const res = await fetch("/api/ai/marketing/generate", {
       method: "POST",
@@ -748,7 +806,7 @@ export async function generateMarketingCampaignAi(params: {
     return await parseApiJsonResponse(res, "Erreur génération marketing");
   } catch (err: any) {
     if (err?.name === "AbortError") {
-      throw new Error("Délai dépassé lors de la génération marketing. Veuillez réessayer.");
+      throw new Error("La génération marketing prend plus de temps que prévu. Veuillez réessayer dans un instant.");
     }
     throw err;
   } finally {
@@ -769,6 +827,15 @@ export async function refreshServerAiKnowledge(): Promise<{
   return data;
 }
 
+export interface WhatsappGroupBridgeStatus {
+  configured: boolean;
+  hasWebhookUrl: boolean;
+  hasWebhookToken: boolean;
+  hasGroupId: boolean;
+  provider: "whapi" | "evolution" | "greenapi" | "make_n8n";
+  envProvider: string;
+}
+
 export interface WhatsappCloudStatus {
   connected: boolean;
   hasAccessToken: boolean;
@@ -776,23 +843,89 @@ export interface WhatsappCloudStatus {
   hasVerifyToken: boolean;
   webhookPath: string;
   graphApiVersion: string;
+  groupBridge?: WhatsappGroupBridgeStatus;
+}
+
+export async function createAdminSession(pin: string): Promise<string | null> {
+  try {
+    const res = await fetch("/api/admin/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.ok && typeof data?.token === "string") {
+      return data.token;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getWhatsappStatus(): Promise<WhatsappCloudStatus> {
   const res = await fetch("/api/whatsapp/status");
   if (!res.ok) {
-    throw new Error("Impossible de vérifier le statut WhatsApp Cloud API");
+    throw new Error("Impossible de vérifier le statut WhatsApp");
   }
   return res.json();
 }
 
-export async function sendWhatsappMessageOfficial(params: {
-  recipientPhone: string;
-  message: string;
-}): Promise<{ ok: boolean; data?: unknown }> {
+export async function publishCampaignToWhatsappGroup(
+  params: {
+    campaignId: string;
+    title: string;
+    content: string;
+    hashtags?: string[];
+    objective?: string;
+    approvedBy?: string;
+    groupName?: string;
+    provider?: string;
+  },
+  bearerToken?: string | null
+): Promise<{ ok: boolean; provider: string; externalMessageId?: string; publishedAt: number }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  const res = await fetch("/api/whatsapp/group/publish", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(params),
+  });
+  return await parseApiJsonResponse(res, "Erreur publication groupe WhatsApp");
+}
+
+export async function testWhatsappGroupBridge(
+  params: { groupName?: string; provider?: string },
+  bearerToken?: string | null
+): Promise<{ ok: boolean; provider: string; externalMessageId?: string }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  const res = await fetch("/api/whatsapp/group/test", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(params),
+  });
+  return await parseApiJsonResponse(res, "Erreur test pont groupe WhatsApp");
+}
+
+export async function sendWhatsappMessageOfficial(
+  params: {
+    recipientPhone: string;
+    message: string;
+  },
+  bearerToken?: string | null
+): Promise<{ ok: boolean; data?: unknown }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
   const res = await fetch("/api/whatsapp/send", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(params),
   });
   const data = await res.json().catch(() => ({}));

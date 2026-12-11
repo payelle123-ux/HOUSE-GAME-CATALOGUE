@@ -274,12 +274,14 @@ export default function App() {
   const [shopInfo, setShopInfo] = useState<ShopInfo>(() => loadShopInfo());
   const [cart, setCart] = useState<CartItem[]>(() => loadCart());
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
   const isAdminRef = useRef<boolean>(false);
 
   useEffect(() => {
     isAdminRef.current = isAdmin;
     if (!isAdmin) {
       setNewRegAlert(null);
+      setAdminToken(null);
     }
   }, [isAdmin]);
 
@@ -292,10 +294,13 @@ export default function App() {
     } catch {}
   }, []);
 
-  const handleSetIsAdmin = useCallback((val: boolean) => {
+  const handleSetIsAdmin = useCallback((val: boolean, token?: string | null) => {
     isAdminRef.current = val;
     setIsAdmin(val);
-    if (!val) {
+    if (val && token) {
+      setAdminToken(token);
+    } else if (!val) {
+      setAdminToken(null);
       setNewRegAlert(null);
       setActiveTab((prev) => (prev === "ai-center" || prev === "stats" ? "home" : prev));
     }
@@ -1707,7 +1712,7 @@ export default function App() {
                 tournaments={tournaments}
                 shopInfo={shopInfo}
                 isAdmin={isAdmin}
-                onUnlockAdmin={() => handleSetIsAdmin(true)}
+                onUnlockAdmin={(tok) => handleSetIsAdmin(true, tok)}
                 onLogoutAdmin={() => handleSetIsAdmin(false)}
                 registrations={esportRegistrations}
                 onUpdateRegistrations={handleUpdateRegistrations}
@@ -1747,6 +1752,7 @@ export default function App() {
             <Suspense fallback={<TabLoadingFallback />}>
               <AiCenterTab
                 isAdmin={isAdmin}
+                adminToken={adminToken}
                 shopInfo={shopInfo}
                 aiConfig={aiConfig}
                 knowledgeItems={aiKnowledge}
@@ -1862,7 +1868,7 @@ export default function App() {
           <LoginModal
             isOpen={isLoginOpen}
             onClose={() => setIsLoginOpen(false)}
-            onSuccess={() => handleSetIsAdmin(true)}
+            onSuccess={(tok) => handleSetIsAdmin(true, tok)}
             expectedPin={shopInfo.adminPin || "4826"}
           />
         </Suspense>

@@ -11,6 +11,7 @@ import {
   LicenseStatus,
   LicenseRankLevel,
 } from "../types";
+import { createAdminSession } from "../services/aiService";
 import {
   Trophy,
   Calendar,
@@ -140,7 +141,7 @@ interface EsportTabProps {
   onDeleteTournament: (tournament: Tournament) => void;
   registrations?: EsportRegistration[];
   onUpdateRegistrations?: (regs: EsportRegistration[]) => void;
-  onUnlockAdmin?: () => void;
+  onUnlockAdmin?: (token?: string | null) => void;
   onLogoutAdmin?: () => void;
 }
 
@@ -1979,6 +1980,9 @@ export const EsportTab: React.FC<EsportTabProps> = ({
       sfx.playSuccess();
       setIsEsportAdminUnlocked(true);
       onUnlockAdmin?.();
+      void createAdminSession(entered).then((tok) => {
+        if (tok) onUnlockAdmin?.(tok);
+      });
       setAdminPinError(null);
       setAdminPinInput("");
       setIsCalendarPinModalOpen(false);

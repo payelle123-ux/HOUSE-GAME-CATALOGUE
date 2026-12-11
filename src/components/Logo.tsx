@@ -28,7 +28,7 @@ export const Logo: React.FC<LogoProps> = ({
         {/* Ambient neon pulse behind emblem */}
         <div className="absolute -inset-1.5 rounded-2xl bg-gradient-to-r from-[#FF4438] via-purple-500 to-[#3E9BFF] opacity-30 blur-md transition duration-500 group-hover:opacity-80 group-hover:scale-110" />
         
-        <div className="relative flex items-center justify-center overflow-hidden rounded-xl border border-white/20 bg-white/95 p-1 shadow-[0_0_20px_rgba(255,68,56,0.3)] transition-transform duration-300 group-hover:scale-105">
+        <div className="relative flex items-center justify-center rounded-xl border border-white/20 bg-white/95 p-1 shadow-[0_0_20px_rgba(255,68,56,0.3)] transition-transform duration-300 group-hover:scale-105">
           <HouseGameLogo size={pixelSizes[size]} showSlogan={false} className="shrink-0" />
         </div>
       </div>

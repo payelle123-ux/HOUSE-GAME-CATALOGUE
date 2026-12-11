@@ -110,6 +110,9 @@ service cloud.firestore {
         && request.resource.data.enabled is bool
         && request.resource.data.assistantName is string && request.resource.data.assistantName.size() <= 80
         && request.resource.data.welcomeMessage is string && request.resource.data.welcomeMessage.size() <= 1000
+        && (!('autoPublishWhatsappOnApprove' in request.resource.data) || request.resource.data.autoPublishWhatsappOnApprove is bool)
+        && (!('whatsappBridgeProvider' in request.resource.data) || request.resource.data.whatsappBridgeProvider in ['auto', 'whapi', 'evolution', 'greenapi', 'make_n8n'])
+        && (!('whatsappGroupName' in request.resource.data) || (request.resource.data.whatsappGroupName is string && request.resource.data.whatsappGroupName.size() <= 120))
         && request.resource.data.updatedAt is number;
       allow delete: if isValidAiDocId(configId);
     }
@@ -145,7 +148,11 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['id', 'title', 'channel', 'content', 'status', 'createdAt', 'updatedAt'])
         && request.resource.data.title is string && request.resource.data.title.size() <= 180
         && request.resource.data.content is string && request.resource.data.content.size() <= 5000
-        && request.resource.data.status in ['draft', 'approved', 'rejected', 'scheduled', 'published'];
+        && request.resource.data.status in ['draft', 'approved', 'rejected', 'scheduled', 'published']
+        && (!('autoPublishStatus' in request.resource.data) || request.resource.data.autoPublishStatus in ['idle', 'sent', 'failed', 'skipped'])
+        && (!('autoPublishProvider' in request.resource.data) || (request.resource.data.autoPublishProvider is string && request.resource.data.autoPublishProvider.size() <= 60))
+        && (!('autoPublishError' in request.resource.data) || (request.resource.data.autoPublishError is string && request.resource.data.autoPublishError.size() <= 500))
+        && (!('externalMessageId' in request.resource.data) || (request.resource.data.externalMessageId is string && request.resource.data.externalMessageId.size() <= 180));
       allow delete: if isValidAiDocId(campaignId);
     }
 

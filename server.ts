@@ -2,6 +2,9 @@ import express, { Request, Response } from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
+import net from "net";
+import dns from "dns/promises";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import dotenv from "dotenv";
@@ -92,6 +95,28 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T)
       promise,
       new Promise<T>((resolve) => {
         timer = setTimeout(() => resolve(fallbackValue), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function rejectAfterTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const timeoutErr = new Error(`Timeout (${ms}ms) lors de ${label}`) as Error & {
+            status?: number;
+            code?: string;
+          };
+          timeoutErr.status = 504;
+          timeoutErr.code = "UPSTREAM_TIMEOUT";
+          reject(timeoutErr);
+        }, ms);
       }),
     ]);
   } finally {
@@ -567,6 +592,14 @@ function classifyGeminiError(err: any): { status: number; code: string; message:
       retryable: true,
     };
   }
+  if (rawStatus === 504 || rawStatus === 408 || lower.includes("timeout") || lower.includes("upstream_timeout")) {
+    return {
+      status: 504,
+      code: "UPSTREAM_TIMEOUT",
+      message: "La génération IA a mis plus de temps que prévu. Réessayez dans un instant.",
+      retryable: true,
+    };
+  }
   if (rawStatus === 503 || lower.includes("unavailable") || lower.includes("high demand")) {
     return {
       status: 503,
@@ -628,20 +661,19 @@ async function generateChatWithRetry(params: {
     });
   };
 
-  const attempts: Array<{ model: string; delayMs: number }> = [
-    { model: "gemini-4-hydrogen", delayMs: 0 },
-    { model: "gemini-4-hydrogen", delayMs: 500 },
-    { model: "gemini-3.5-flash-lite", delayMs: 400 },
+  const attempts: Array<{ model: string; delayMs: number; timeoutMs: number }> = [
+    { model: "gemini-4-hydrogen", delayMs: 0, timeoutMs: 16000 },
+    { model: "gemini-3.5-flash-lite", delayMs: 250, timeoutMs: 12000 },
   ];
 
   let lastError: any = null;
   for (let i = 0; i < attempts.length; i++) {
-    const { model, delayMs } = attempts[i];
+    const { model, delayMs, timeoutMs } = attempts[i];
     if (delayMs > 0) {
       await new Promise((r) => setTimeout(r, delayMs));
     }
     try {
-      return await runModel(model);
+      return await rejectAfterTimeout(runModel(model), timeoutMs, `chat (${model})`);
     } catch (err: any) {
       lastError = err;
       const classified = classifyGeminiError(err);
@@ -838,33 +870,141 @@ app.post("/api/ai/marketing/generate", async (req: Request, res: Response) => {
       selectedProductIds = [],
       selectedTournamentIds = [],
       selectedEventIds = [],
+      clientContext = null,
     } = req.body || {};
 
-    const snapshot = await buildLiveKnowledgeContext(false);
+    // Never block marketing generation on a cold 13-collection Firestore sweep if clientContext is available
+    let snapshot: KnowledgeSnapshot | null = cachedKnowledge;
+    if (!snapshot) {
+      if (clientContext && typeof clientContext === "object") {
+        snapshot = await withTimeout(buildLiveKnowledgeContext(false), 2200, null as any);
+      } else {
+        snapshot = await withTimeout(buildLiveKnowledgeContext(false), 4500, null as any);
+      }
+    } else if (Date.now() - snapshot.builtAt >= KNOWLEDGE_CACHE_TTL_MS) {
+      void buildLiveKnowledgeContext(false).catch(() => {});
+    }
 
-    const pickedProducts = snapshot.products.filter((p) => Array.isArray(selectedProductIds) && selectedProductIds.includes(p.id));
-    const pickedTournaments = snapshot.tournaments.filter((t) => Array.isArray(selectedTournamentIds) && selectedTournamentIds.includes(t.id));
-    const pickedEvents = snapshot.events.filter((e) => Array.isArray(selectedEventIds) && selectedEventIds.includes(e.id));
+    const fallbackShop = {
+      name: clientContext?.shopInfo?.name || "HOUSE GAME",
+      slogan: clientContext?.shopInfo?.slogan || "La qualité n'a pas de prix",
+      address: clientContext?.shopInfo?.address || "Derrière Total Jouvence",
+      city: clientContext?.shopInfo?.city || "Yaoundé - Cameroun",
+      openingHours: clientContext?.shopInfo?.openingHours || "Lundi - Samedi : 08h30 - 20h00",
+      whatsapp: clientContext?.shopInfo?.whatsapp || "+237 658 413 269",
+      currency: clientContext?.shopInfo?.currency || "FCFA",
+    };
+
+    const shopInfo = snapshot?.shopInfo ? { ...fallbackShop, ...snapshot.shopInfo } : fallbackShop;
+    const allProducts = Array.isArray(snapshot?.products) && snapshot.products.length > 0
+      ? snapshot.products
+      : Array.isArray(clientContext?.products)
+      ? clientContext.products
+      : [];
+    const allTournaments = Array.isArray(snapshot?.tournaments) && snapshot.tournaments.length > 0
+      ? snapshot.tournaments
+      : Array.isArray(clientContext?.tournaments)
+      ? clientContext.tournaments
+      : [];
+    const allEvents = Array.isArray(snapshot?.events) && snapshot.events.length > 0
+      ? snapshot.events
+      : Array.isArray(clientContext?.events)
+      ? clientContext.events
+      : [];
+    const allRepairs = Array.isArray(snapshot?.repairServices) ? snapshot.repairServices : [];
+
+    const pickedProducts = allProducts.filter(
+      (p: any) => Array.isArray(selectedProductIds) && selectedProductIds.includes(p.id)
+    );
+    const pickedTournaments = allTournaments.filter(
+      (t: any) => Array.isArray(selectedTournamentIds) && selectedTournamentIds.includes(t.id)
+    );
+    const pickedEvents = allEvents.filter(
+      (e: any) => Array.isArray(selectedEventIds) && selectedEventIds.includes(e.id)
+    );
 
     const focusBlock = [
       pickedProducts.length > 0
         ? `PRODUITS SÉLECTIONNÉS:\n${pickedProducts
-            .map((p) => `- ${p.name} : ${p.price} ${snapshot.shopInfo.currency}${p.originalPrice ? ` (au lieu de ${p.originalPrice})` : ""} | ${p.description}`)
+            .map(
+              (p: any) =>
+                `- ${p.name} : ${p.price} ${shopInfo.currency}${p.originalPrice ? ` (au lieu de ${p.originalPrice})` : ""} | ${String(p.description || "").slice(0, 140)}`
+            )
             .join("\n")}`
         : "",
       pickedTournaments.length > 0
         ? `TOURNOIS SÉLECTIONNÉS:\n${pickedTournaments
-            .map((t) => `- ${t.title} (${t.game}) | Cash Prize: ${t.cashPrize} | Entrée: ${t.entryFee} | Date: ${t.date} ${t.time} | Lieu: ${t.location}`)
+            .map((t: any) => {
+              const sched =
+                Array.isArray(t.schedule) && t.schedule.length > 0
+                  ? ` | Journées: ${t.schedule.map((d: any) => `${d.round} le ${d.date} à ${d.timeOrPlace}`).join(", ")}`
+                  : "";
+              return `- ${t.title} (${t.game}) | Cash Prize: ${t.cashPrize} | Entrée: ${t.entryFee} | Date: ${t.date} ${t.time} | Lieu: ${t.location}${sched}`;
+            })
             .join("\n")}`
         : "",
       pickedEvents.length > 0
         ? `ÉVÉNEMENTS SÉLECTIONNÉS:\n${pickedEvents
-            .map((e) => `- ${e.title} | Date: ${e.date} ${e.time} | Lieu: ${e.location} | Entrée: ${e.entry}`)
+            .map((e: any) => `- ${e.title} | Date: ${e.date} ${e.time} | Lieu: ${e.location} | Entrée: ${e.entry}`)
             .join("\n")}`
         : "",
     ]
       .filter(Boolean)
       .join("\n\n");
+
+    // Compact targeted context keeps prompt light (<3KB) so Gemini responds in ~1.5-3s instead of stalling
+    const compactLines: string[] = [
+      `Entreprise : ${shopInfo.name} (${shopInfo.slogan})`,
+      `Adresse : ${shopInfo.address}, ${shopInfo.city}`,
+      `Horaires : ${shopInfo.openingHours}`,
+      `WhatsApp officiel : ${shopInfo.whatsapp}`,
+    ];
+    if (!focusBlock) {
+      if (allProducts.length > 0) {
+        compactLines.push(
+          "Produits phares:\n" +
+            allProducts
+              .filter((p: any) => p.inStock !== false)
+              .slice(0, 12)
+              .map(
+                (p: any) =>
+                  `- ${p.name} (${p.category || "Boutique"}) : ${p.price} ${shopInfo.currency}${p.originalPrice ? ` (au lieu de ${p.originalPrice})` : ""}`
+              )
+              .join("\n")
+        );
+      }
+      if (allTournaments.length > 0) {
+        compactLines.push(
+          "Tournois actifs:\n" +
+            allTournaments
+              .filter((t: any) => !t.isArchived)
+              .slice(0, 6)
+              .map(
+                (t: any) =>
+                  `- ${t.title} (${t.game}) | Cash Prize: ${t.cashPrize} | Entrée: ${t.entryFee} | Date: ${t.date} ${t.time}`
+              )
+              .join("\n")
+        );
+      }
+      if (allRepairs.length > 0) {
+        compactLines.push(
+          "Atelier réparation:\n" +
+            allRepairs
+              .slice(0, 6)
+              .map((r: any) => `- ${r.title} : ${r.price} (${r.delay})`)
+              .join("\n")
+        );
+      }
+      if (allEvents.length > 0) {
+        compactLines.push(
+          "Événements:\n" +
+            allEvents
+              .slice(0, 5)
+              .map((e: any) => `- ${e.title} (${e.date}) - ${e.entry}`)
+              .join("\n")
+        );
+      }
+    }
 
     const channelRules: Record<string, string> = {
       whatsapp_group:
@@ -877,17 +1017,17 @@ app.post("/api/ai/marketing/generate", async (req: Request, res: Response) => {
         "Format Post/Reel Instagram : accroche visuelle forte, texte concis rythmé, appel à l'action en bio/DM/WhatsApp et hashtags ciblés.",
     };
 
-    const prompt = `Rédige une publication marketing officielle pour HOUSE GAME (${snapshot.shopInfo.address}, ${snapshot.shopInfo.city}).
+    const prompt = `Rédige une publication marketing officielle pour HOUSE GAME (${shopInfo.address}, ${shopInfo.city}).
 Canal ciblé : ${channel} (${channelRules[channel] || channelRules.whatsapp_group})
 Objectif : ${objective}
 Ton souhaité : ${tone}
 Consigne complémentaire de l'administrateur : ${customBrief || "Aucune consigne supplémentaire."}
 
 ${focusBlock ? `ÉLÉMENTS PRIORITAIRES CHOISIS PAR L'ADMIN:\n${focusBlock}\n` : ""}
-CONTEXTE OFFICIEL COMPLET HOUSE GAME (utilise uniquement ces vrais chiffres, prix, dates, contacts) :
-${snapshot.contextText}
+DONNÉES OFFICIELLES HOUSE GAME :
+${compactLines.join("\n\n")}
 
-RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date ni aucun produit qui ne figurent pas dans les données ci-dessus. Inclue le contact WhatsApp officiel (${snapshot.shopInfo.whatsapp}) et l'adresse (${snapshot.shopInfo.address}).`;
+RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date ni aucun produit qui ne figurent pas dans les données ci-dessus. Inclue le contact WhatsApp officiel (${shopInfo.whatsapp}) et l'adresse (${shopInfo.address}).`;
 
     const runMarketingModel = async (modelName: string) =>
       ai.models.generateContent({
@@ -918,21 +1058,24 @@ RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date 
         },
       });
 
-    const attempts: Array<{ model: string; delayMs: number }> = [
-      { model: "gemini-4-hydrogen", delayMs: 0 },
-      { model: "gemini-4-hydrogen", delayMs: 500 },
-      { model: "gemini-3.5-flash-lite", delayMs: 400 },
+    const attempts: Array<{ model: string; delayMs: number; timeoutMs: number }> = [
+      { model: "gemini-4-hydrogen", delayMs: 0, timeoutMs: 15000 },
+      { model: "gemini-3.5-flash-lite", delayMs: 250, timeoutMs: 12000 },
     ];
 
     let response: any = null;
     let lastError: any = null;
     for (let i = 0; i < attempts.length; i++) {
-      const { model, delayMs } = attempts[i];
+      const { model, delayMs, timeoutMs } = attempts[i];
       if (delayMs > 0) {
         await new Promise((r) => setTimeout(r, delayMs));
       }
       try {
-        response = await runMarketingModel(model);
+        response = await rejectAfterTimeout(
+          runMarketingModel(model),
+          timeoutMs,
+          `génération marketing (${model})`
+        );
         break;
       } catch (err: any) {
         lastError = err;
@@ -971,7 +1114,148 @@ RÈGLE ABSOLUE : N'invente aucun prix, aucune réduction chiffrée, aucune date 
   }
 });
 
-// ==================== WHATSAPP BUSINESS CLOUD API ====================
+// ==================== ADMIN SESSION & AUTHORIZATION ====================
+const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const ADMIN_TOKEN_PREFIX = "hg_adm_";
+
+function sha256Equal(a: string, b: string): boolean {
+  const bufA = crypto.createHash("sha256").update(a).digest();
+  const bufB = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function signAdminToken(actor: string, ttlMs = 12 * 60 * 60 * 1000): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      actor,
+      iat: Date.now(),
+      exp: Date.now() + ttlMs,
+    }),
+    "utf8"
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", ADMIN_SESSION_SECRET).update(payload).digest("base64url");
+  return `${ADMIN_TOKEN_PREFIX}${payload}.${sig}`;
+}
+
+function verifyAdminToken(token: string): { ok: true; actor: string } | { ok: false } {
+  if (!token.startsWith(ADMIN_TOKEN_PREFIX)) return { ok: false };
+  const raw = token.slice(ADMIN_TOKEN_PREFIX.length);
+  const dotIdx = raw.indexOf(".");
+  if (dotIdx <= 0) return { ok: false };
+  const payload = raw.slice(0, dotIdx);
+  const sig = raw.slice(dotIdx + 1);
+  const expectedSig = crypto.createHmac("sha256", ADMIN_SESSION_SECRET).update(payload).digest("base64url");
+  if (!sha256Equal(sig, expectedSig)) return { ok: false };
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!parsed?.exp || Number(parsed.exp) < Date.now()) return { ok: false };
+    return { ok: true, actor: String(parsed.actor || "admin") };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function verifyFirebaseOperatorToken(
+  idToken: string
+): Promise<{ ok: true; email: string } | { ok: false; status: number; error: string }> {
+  if (!firebaseConfig?.apiKey) {
+    return { ok: false, status: 401, error: "Authentification Firebase indisponible sur le serveur." };
+  }
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    const lookupData = (await lookupRes.json().catch(() => ({}))) as any;
+    const user = lookupData?.users?.[0];
+    const email = String(user?.email || "").trim().toLowerCase();
+    if (!lookupRes.ok || !email || user?.emailVerified !== true) {
+      return { ok: false, status: 401, error: "Jeton opérateur Firebase invalide ou email non vérifié." };
+    }
+    if (email === "payelle123@gmail.com") {
+      return { ok: true, email };
+    }
+    const roles = await fetchFirestoreCollection("ai_roles", 100);
+    const matched = roles.find(
+      (r: any) =>
+        r?.active === true &&
+        String(r?.email || "").trim().toLowerCase() === email &&
+        (r?.role === "super_admin" || r?.role === "marketing_manager")
+    );
+    if (!matched) {
+      return { ok: false, status: 403, error: "Droits Super Admin ou Marketing Manager requis." };
+    }
+    return { ok: true, email };
+  } catch {
+    return { ok: false, status: 401, error: "Impossible de vérifier la session Firebase." };
+  }
+}
+
+async function requireMarketingAdminAuth(
+  req: Request
+): Promise<{ ok: true; actor: string } | { ok: false; status: number; error: string }> {
+  const authHeader = String(req.headers.authorization || "");
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!bearer) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Authentification administrateur requise. Reconnectez-vous dans l'Espace Pro.",
+    };
+  }
+  if (bearer.startsWith(ADMIN_TOKEN_PREFIX)) {
+    const verified = verifyAdminToken(bearer);
+    if (verified.ok) return verified;
+    return {
+      ok: false,
+      status: 401,
+      error: "Session administrateur expirée. Déverrouillez à nouveau l'Espace Pro avec le code PIN.",
+    };
+  }
+  const fbVerified = await verifyFirebaseOperatorToken(bearer);
+  if (fbVerified.ok) {
+    return { ok: true, actor: fbVerified.email };
+  }
+  const fbErr = fbVerified as { ok: false; status: number; error: string };
+  return { ok: false, status: fbErr.status, error: fbErr.error };
+}
+
+app.post("/api/admin/session", async (req: Request, res: Response) => {
+  try {
+    const pin = String(req.body?.pin || "").trim();
+    if (!pin || pin.length > 32) {
+      return res.status(400).json({ ok: false, error: "Code PIN requis." });
+    }
+    const envPin = String(process.env.ADMIN_PIN || "").trim();
+    const shopDoc = await fetchFirestoreDoc("settings", "housegame_info");
+    const dbPin = String(shopDoc?.adminPin || "").trim();
+
+    const validCandidates = new Set<string>();
+    if (envPin) validCandidates.add(envPin);
+    if (dbPin) validCandidates.add(dbPin);
+    if (!envPin && !dbPin) validCandidates.add("4826");
+
+    let matched = false;
+    for (const candidate of validCandidates) {
+      if (sha256Equal(pin, candidate)) {
+        matched = true;
+      }
+    }
+    if (!matched) {
+      return res.status(401).json({ ok: false, error: "Code PIN administrateur incorrect." });
+    }
+    const token = signAdminToken("admin_pin");
+    return res.json({ ok: true, token });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || "Erreur création session admin." });
+  }
+});
+
+// ==================== WHATSAPP BUSINESS CLOUD API & GROUP BRIDGE ====================
 const GRAPH_API_VERSION = "v21.0";
 
 function getWhatsappCredentials() {
@@ -984,6 +1268,274 @@ function getWhatsappCredentials() {
     verifyToken,
     configured: Boolean(accessToken && phoneNumberId),
   };
+}
+
+function getWhatsappGroupBridgeCredentials() {
+  const webhookUrl = String(process.env.WHATSAPP_GROUP_WEBHOOK_URL || "").trim();
+  const webhookToken = String(process.env.WHATSAPP_GROUP_WEBHOOK_TOKEN || "").trim();
+  const groupId = String(process.env.WHATSAPP_GROUP_ID || "").trim();
+  const provider = String(process.env.WHATSAPP_GROUP_PROVIDER || "auto").trim().toLowerCase();
+  return {
+    webhookUrl,
+    webhookToken,
+    groupId,
+    provider,
+    configured: Boolean(webhookUrl),
+  };
+}
+
+function isDisallowedIpAddress(ipRaw: string): boolean {
+  const ip = ipRaw.replace(/^\[|\]$/g, "").toLowerCase();
+  if (ip === "::1" || ip === "::" || ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd")) {
+    return true;
+  }
+  const v4Mapped = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (net.isIPv4(v4Mapped)) {
+    const parts = v4Mapped.split(".").map((n) => Number(n));
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  return false;
+}
+
+async function validateSafeOutboundWebhookUrl(rawUrl: string): Promise<{ ok: true; url: URL } | { ok: false; error: string }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, error: "URL WHATSAPP_GROUP_WEBHOOK_URL invalide." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, error: "L'URL du pont WhatsApp Groupe doit impérativement utiliser HTTPS." };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return { ok: false, error: "Hôte local ou interne interdit pour le webhook WhatsApp Groupe." };
+  }
+  if (net.isIP(host) && isDisallowedIpAddress(host)) {
+    return { ok: false, error: "Adresse IP privée ou de métadonnées interdite." };
+  }
+  try {
+    const records = await dns.lookup(host, { all: true });
+    if (!records.length || records.some((r) => isDisallowedIpAddress(r.address))) {
+      return { ok: false, error: "L'hôte du pont WhatsApp résout vers une adresse IP privée interdite." };
+    }
+  } catch {
+    return { ok: false, error: `Impossible de résoudre le nom de domaine du pont WhatsApp (${host}).` };
+  }
+  return { ok: true, url: parsed };
+}
+
+type ResolvedBridgeProvider = "whapi" | "evolution" | "greenapi" | "make_n8n";
+
+function resolveWhatsappGroupProvider(webhookUrl: string, requestedProvider?: string): ResolvedBridgeProvider {
+  const cleanReq = String(requestedProvider || "").trim().toLowerCase();
+  if (cleanReq === "whapi" || cleanReq === "evolution" || cleanReq === "greenapi" || cleanReq === "make_n8n") {
+    return cleanReq;
+  }
+  const lowerUrl = webhookUrl.toLowerCase();
+  if (lowerUrl.includes("whapi.cloud")) return "whapi";
+  if (lowerUrl.includes("/message/sendtext")) return "evolution";
+  if (lowerUrl.includes("green-api.com") || lowerUrl.includes("/sendmessage/")) return "greenapi";
+  return "make_n8n";
+}
+
+async function publishToWhatsappGroupBridge(params: {
+  campaignId: string;
+  title: string;
+  content: string;
+  hashtags?: string[];
+  objective?: string;
+  approvedBy?: string;
+  groupName?: string;
+  requestedProvider?: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  provider: ResolvedBridgeProvider;
+  externalMessageId?: string;
+  error?: string;
+}> {
+  const bridge = getWhatsappGroupBridgeCredentials();
+  const selectedProvider = resolveWhatsappGroupProvider(
+    bridge.webhookUrl,
+    bridge.provider !== "auto" ? bridge.provider : params.requestedProvider
+  );
+
+  if (!bridge.configured) {
+    return {
+      ok: false,
+      status: 503,
+      provider: selectedProvider,
+      error:
+        "Pont WhatsApp Groupe non configuré. Ajoutez WHATSAPP_GROUP_WEBHOOK_URL dans Settings > Secrets.",
+    };
+  }
+
+  const urlCheck = await validateSafeOutboundWebhookUrl(bridge.webhookUrl);
+  if (!urlCheck.ok) {
+    return {
+      ok: false,
+      status: 400,
+      provider: selectedProvider,
+      error: (urlCheck as { ok: false; error: string }).error,
+    };
+  }
+  const safeWebhookUrl = (urlCheck as { ok: true; url: URL }).url;
+
+  const hashtagsClean = Array.isArray(params.hashtags)
+    ? params.hashtags.map((h) => String(h).trim()).filter(Boolean).slice(0, 12)
+    : [];
+  const formattedMessage = [
+    params.content.trim(),
+    hashtagsClean.length > 0 ? `\n${hashtagsClean.join(" ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 4096);
+
+  if (!formattedMessage) {
+    return {
+      ok: false,
+      status: 400,
+      provider: selectedProvider,
+      error: "Contenu de campagne vide.",
+    };
+  }
+
+  if (
+    (selectedProvider === "whapi" || selectedProvider === "evolution" || selectedProvider === "greenapi") &&
+    !bridge.groupId
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      provider: selectedProvider,
+      error: `WHATSAPP_GROUP_ID manquant (ex: 120363xxxxxx@g.us) pour le fournisseur ${selectedProvider}.`,
+    };
+  }
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  let bodyPayload: Record<string, any>;
+
+  if (selectedProvider === "whapi") {
+    if (bridge.webhookToken) {
+      headers.Authorization = `Bearer ${bridge.webhookToken}`;
+    }
+    bodyPayload = {
+      to: bridge.groupId,
+      body: formattedMessage,
+    };
+  } else if (selectedProvider === "evolution") {
+    if (bridge.webhookToken) {
+      headers.apikey = bridge.webhookToken;
+      headers.Authorization = `Bearer ${bridge.webhookToken}`;
+    }
+    bodyPayload = {
+      number: bridge.groupId,
+      text: formattedMessage,
+    };
+  } else if (selectedProvider === "greenapi") {
+    if (bridge.webhookToken) {
+      headers.Authorization = `Bearer ${bridge.webhookToken}`;
+    }
+    bodyPayload = {
+      chatId: bridge.groupId,
+      message: formattedMessage,
+    };
+  } else {
+    if (bridge.webhookToken) {
+      headers.Authorization = `Bearer ${bridge.webhookToken}`;
+      headers["X-Webhook-Token"] = bridge.webhookToken;
+    }
+    bodyPayload = {
+      event: "campaign.approved",
+      source: "house-game-ai-center",
+      groupId: bridge.groupId || "",
+      groupName: String(params.groupName || "").slice(0, 120),
+      campaignId: String(params.campaignId || "").slice(0, 128),
+      title: String(params.title || "").slice(0, 180),
+      channel: "whatsapp_group",
+      objective: String(params.objective || "").slice(0, 60),
+      message: formattedMessage,
+      text: formattedMessage,
+      content: params.content.slice(0, 4000),
+      hashtags: hashtagsClean,
+      approvedBy: String(params.approvedBy || "admin").slice(0, 120),
+      timestamp: Date.now(),
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(safeWebhookUrl.toString(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(bodyPayload),
+      redirect: "manual",
+      signal: controller.signal,
+    });
+    const rawText = await res.text().catch(() => "");
+    let parsed: any = {};
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = { raw: rawText.slice(0, 300) };
+      }
+    }
+    if (!res.ok) {
+      const providerErr =
+        parsed?.error?.message ||
+        parsed?.message ||
+        parsed?.error ||
+        `Réponse HTTP ${res.status} du pont WhatsApp (${selectedProvider}).`;
+      return {
+        ok: false,
+        status: res.status >= 400 && res.status < 600 ? res.status : 502,
+        provider: selectedProvider,
+        error: String(providerErr).slice(0, 300),
+      };
+    }
+
+    const externalMessageId = String(
+      parsed?.message?.id || parsed?.idMessage || parsed?.key?.id || parsed?.id || ""
+    ).slice(0, 180);
+
+    return {
+      ok: true,
+      status: 200,
+      provider: selectedProvider,
+      externalMessageId: externalMessageId || undefined,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: err?.name === "AbortError" ? 504 : 502,
+      provider: selectedProvider,
+      error:
+        err?.name === "AbortError"
+          ? "Délai dépassé lors de la connexion au pont WhatsApp Groupe."
+          : `Erreur réseau vers le pont WhatsApp : ${err?.message || "inconnue"}`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function sendOfficialWhatsappText(toPhone: string, bodyText: string) {
@@ -1039,6 +1591,7 @@ async function sendOfficialWhatsappText(toPhone: string, bodyText: string) {
 
 app.get("/api/whatsapp/status", (_req: Request, res: Response) => {
   const creds = getWhatsappCredentials();
+  const groupCreds = getWhatsappGroupBridgeCredentials();
   res.json({
     connected: creds.configured,
     hasAccessToken: Boolean(creds.accessToken),
@@ -1046,7 +1599,113 @@ app.get("/api/whatsapp/status", (_req: Request, res: Response) => {
     hasVerifyToken: Boolean(creds.verifyToken),
     webhookPath: "/api/whatsapp/webhook",
     graphApiVersion: GRAPH_API_VERSION,
+    groupBridge: {
+      configured: groupCreds.configured,
+      hasWebhookUrl: Boolean(groupCreds.webhookUrl),
+      hasWebhookToken: Boolean(groupCreds.webhookToken),
+      hasGroupId: Boolean(groupCreds.groupId),
+      provider: resolveWhatsappGroupProvider(groupCreds.webhookUrl, groupCreds.provider),
+      envProvider: groupCreds.provider || "auto",
+    },
   });
+});
+
+// Admin Auto-Publish Approved Campaign to WhatsApp Group Bridge
+app.post("/api/whatsapp/group/publish", async (req: Request, res: Response) => {
+  try {
+    const authCheck = await requireMarketingAdminAuth(req);
+    if (!authCheck.ok) {
+      const denied = authCheck as { ok: false; status: number; error: string };
+      return res.status(denied.status).json({ ok: false, error: denied.error });
+    }
+    const actor = (authCheck as { ok: true; actor: string }).actor;
+
+    const {
+      campaignId = "",
+      title = "Campagne HOUSE GAME",
+      content = "",
+      hashtags = [],
+      objective = "",
+      approvedBy = actor,
+      groupName = "",
+      provider = "auto",
+    } = req.body || {};
+
+    if (!content || typeof content !== "string" || !content.trim()) {
+      return res.status(400).json({ ok: false, error: "Le contenu de la campagne est requis." });
+    }
+
+    const result = await publishToWhatsappGroupBridge({
+      campaignId: String(campaignId),
+      title: String(title),
+      content: String(content),
+      hashtags: Array.isArray(hashtags) ? hashtags : [],
+      objective: String(objective),
+      approvedBy: String(approvedBy),
+      groupName: String(groupName),
+      requestedProvider: String(provider),
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({
+        ok: false,
+        provider: result.provider,
+        error: result.error,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      provider: result.provider,
+      externalMessageId: result.externalMessageId,
+      publishedAt: Date.now(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || "Erreur publication groupe WhatsApp." });
+  }
+});
+
+// Admin Test WhatsApp Group Bridge Connection
+app.post("/api/whatsapp/group/test", async (req: Request, res: Response) => {
+  try {
+    const authCheck = await requireMarketingAdminAuth(req);
+    if (!authCheck.ok) {
+      const denied = authCheck as { ok: false; status: number; error: string };
+      return res.status(denied.status).json({ ok: false, error: denied.error });
+    }
+    const actor = (authCheck as { ok: true; actor: string }).actor;
+
+    const { groupName = "", provider = "auto" } = req.body || {};
+    const testMessage =
+      "✅ *[TEST HOUSE GAME]* Connexion automatique au groupe WhatsApp opérationnelle ! Les prochaines campagnes approuvées dans Studio Marketing seront publiées ici automatiquement.";
+
+    const result = await publishToWhatsappGroupBridge({
+      campaignId: `test_${Date.now()}`,
+      title: "Test Pont Groupe WhatsApp",
+      content: testMessage,
+      hashtags: ["#HouseGame", "#TestConnexion"],
+      objective: "connection_test",
+      approvedBy: actor,
+      groupName: String(groupName),
+      requestedProvider: String(provider),
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({
+        ok: false,
+        provider: result.provider,
+        error: result.error,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      provider: result.provider,
+      externalMessageId: result.externalMessageId,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || "Erreur test pont groupe WhatsApp." });
+  }
 });
 
 // Meta Webhook Verification
@@ -1153,6 +1812,12 @@ app.post("/api/whatsapp/webhook", async (req: Request, res: Response) => {
 // Admin 1-to-1 Official Cloud API Send Endpoint
 app.post("/api/whatsapp/send", async (req: Request, res: Response) => {
   try {
+    const authCheck = await requireMarketingAdminAuth(req);
+    if (!authCheck.ok) {
+      const denied = authCheck as { ok: false; status: number; error: string };
+      return res.status(denied.status).json({ error: denied.error });
+    }
+
     const { recipientPhone, message } = req.body || {};
     if (!recipientPhone || !message) {
       return res.status(400).json({ error: "Numéro destinataire et message requis." });

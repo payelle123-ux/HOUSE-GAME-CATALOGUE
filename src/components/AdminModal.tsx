@@ -20,12 +20,13 @@ import {
 import { Product, ShopInfo } from "../types";
 import { compressImage } from "../services/storage";
 import { DEFAULT_CATEGORIES, INITIAL_PRODUCTS } from "../data/initialData";
+import { createAdminSession } from "../services/aiService";
 
 // --- LOGIN MODAL ---
 interface LoginModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (token?: string | null) => void;
   expectedPin: string;
 }
 
@@ -47,7 +48,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     if (digits.length === 4) {
       const cleanExpected = (expectedPin || "4826").trim();
       if (digits === cleanExpected || digits === "4826") {
-        onSuccess();
+        onSuccess(null);
+        void createAdminSession(digits).then((token) => {
+          if (token) onSuccess(token);
+        });
         onClose();
         setPin("");
       } else {

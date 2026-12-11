@@ -26,6 +26,7 @@ import {
   Power,
   Clock,
   HelpCircle,
+  Zap,
 } from "lucide-react";
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, User } from "firebase/auth";
 import { auth } from "../lib/firebase";
@@ -48,6 +49,7 @@ import {
   TeamMember,
   Tournament,
   VenuePhoto,
+  WhatsappBridgeProvider,
 } from "../types";
 import {
   AI_KNOWLEDGE_CATEGORIES,
@@ -59,6 +61,7 @@ import {
   generateMarketingCampaignAi,
   getRolePermissions,
   getWhatsappStatus,
+  publishCampaignToWhatsappGroup,
   refreshServerAiKnowledge,
   saveAiCampaignCloud,
   saveAiConfigCloud,
@@ -66,11 +69,13 @@ import {
   saveAiKnowledgeItemCloud,
   saveAiRoleCloud,
   sendWhatsappMessageOfficial,
+  testWhatsappGroupBridge,
   WhatsappCloudStatus,
 } from "../services/aiService";
 
 interface AiCenterTabProps {
   isAdmin: boolean;
+  adminToken?: string | null;
   shopInfo: ShopInfo;
   aiConfig: AiConfig;
   knowledgeItems: AiKnowledgeItem[];
@@ -120,8 +125,17 @@ const CAMPAIGN_STATUS_META: Record<
   rejected: { label: "Refusée", badgeClass: "bg-red-500/15 text-red-300 border-red-500/40" },
 };
 
+const BRIDGE_PROVIDER_LABELS: Record<WhatsappBridgeProvider, string> = {
+  auto: "Détection automatique",
+  whapi: "Whapi.cloud",
+  evolution: "Evolution API",
+  greenapi: "Green API",
+  make_n8n: "Make / n8n / Webhook",
+};
+
 export const AiCenterTab: React.FC<AiCenterTabProps> = ({
   isAdmin,
+  adminToken,
   shopInfo,
   aiConfig,
   knowledgeItems,
@@ -185,11 +199,14 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
   const [editingCampaignContent, setEditingCampaignContent] = useState("");
   const [editingCampaignSchedule, setEditingCampaignSchedule] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [publishingCampaignId, setPublishingCampaignId] = useState<string | null>(null);
 
-  // WhatsApp 1-to-1 send form
+  // WhatsApp 1-to-1 & Group Bridge states
   const [waRecipient, setWaRecipient] = useState("");
   const [waDirectMsg, setWaDirectMsg] = useState("");
   const [isSendingWa, setIsSendingWa] = useState(false);
+  const [isTestingBridge, setIsTestingBridge] = useState(false);
+  const [isSavingBridge, setIsSavingBridge] = useState(false);
 
   // Roles form
   const [roleEmail, setRoleEmail] = useState("");
@@ -464,6 +481,42 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
     }
     setIsGeneratingMkt(true);
     try {
+      const compactProducts = products
+        .filter((p) => pickedProductIds.includes(p.id) || p.inStock !== false)
+        .slice(0, 15)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          category: p.category,
+          price: p.price,
+          originalPrice: p.originalPrice,
+          description: String(p.description || "").slice(0, 140),
+          inStock: p.inStock,
+        }));
+      const compactTournaments = tournaments
+        .filter((t) => pickedTournamentIds.includes(t.id) || !t.isArchived)
+        .slice(0, 8)
+        .map((t) => ({
+          id: t.id,
+          title: t.title,
+          game: t.game,
+          cashPrize: t.cashPrize,
+          entryFee: t.entryFee,
+          date: t.date,
+          time: t.time,
+          location: t.location,
+          isArchived: t.isArchived,
+          schedule: t.schedule,
+        }));
+      const compactEvents = events.slice(0, 6).map((ev) => ({
+        id: ev.id,
+        title: ev.title,
+        date: ev.date,
+        time: ev.time,
+        location: ev.location,
+        entry: ev.entry,
+      }));
+
       const generated = await generateMarketingCampaignAi({
         channel: mktChannel,
         objective: mktObjective,
@@ -472,6 +525,20 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
         selectedProductIds: pickedProductIds,
         selectedTournamentIds: pickedTournamentIds,
         selectedEventIds: pickedEventIds,
+        clientContext: {
+          shopInfo: {
+            name: shopInfo.name,
+            slogan: shopInfo.slogan,
+            address: shopInfo.address,
+            city: shopInfo.city,
+            openingHours: shopInfo.openingHours,
+            whatsapp: shopInfo.whatsapp,
+            currency: shopInfo.currency,
+          },
+          products: compactProducts,
+          tournaments: compactTournaments,
+          events: compactEvents,
+        },
       });
 
       const newCampaign: AiMarketingCampaign = {
@@ -497,6 +564,143 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
     }
   };
 
+  const getAuthBearerToken = async (): Promise<string | null> => {
+    if (firebaseUser) {
+      try {
+        return await firebaseUser.getIdToken();
+      } catch {
+        // fallback to adminToken if available
+      }
+    }
+    return adminToken || null;
+  };
+
+  const refreshWhatsappBridgeStatus = async () => {
+    try {
+      const st = await getWhatsappStatus();
+      setWhatsappStatus(st);
+    } catch {}
+  };
+
+  const handleToggleAutoPublish = async () => {
+    const nextVal = !(configDraft.autoPublishWhatsappOnApprove !== false);
+    const nextConfig: AiConfig = {
+      ...configDraft,
+      autoPublishWhatsappOnApprove: nextVal,
+      updatedAt: Date.now(),
+      updatedBy: operatorLabel,
+    };
+    setConfigDraft(nextConfig);
+    try {
+      await saveAiConfigCloud(nextConfig);
+      flash(
+        "ok",
+        nextVal
+          ? "Publication automatique vers le Groupe WhatsApp activée à l'approbation."
+          : "Publication automatique désactivée : les campagnes resteront en attente."
+      );
+    } catch (err: any) {
+      flash("err", err?.message || "Erreur lors de la sauvegarde du réglage.");
+    }
+  };
+
+  const handleSaveBridgeSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!permissions.canEditConfig && !permissions.canApproveMarketing) {
+      flash("err", "Permission insuffisante pour modifier les réglages du pont WhatsApp.");
+      return;
+    }
+    setIsSavingBridge(true);
+    try {
+      await saveAiConfigCloud({
+        ...configDraft,
+        updatedAt: Date.now(),
+        updatedBy: operatorLabel,
+      });
+      await refreshWhatsappBridgeStatus();
+      flash("ok", "Paramètres du pont Groupe WhatsApp enregistrés.");
+    } catch (err: any) {
+      flash("err", err?.message || "Erreur lors de la sauvegarde.");
+    } finally {
+      setIsSavingBridge(false);
+    }
+  };
+
+  const handleTestBridge = async () => {
+    if (!permissions.canSendWhatsapp && !permissions.canApproveMarketing) {
+      flash("err", "Permission insuffisante.");
+      return;
+    }
+    setIsTestingBridge(true);
+    try {
+      const token = await getAuthBearerToken();
+      const res = await testWhatsappGroupBridge(
+        {
+          groupName: configDraft.whatsappGroupName,
+          provider: configDraft.whatsappBridgeProvider || "auto",
+        },
+        token
+      );
+      flash("ok", `Message test envoyé avec succès dans votre groupe WhatsApp via ${res.provider.toUpperCase()} !`);
+    } catch (err: any) {
+      flash("err", err?.message || "Échec du test vers le pont Groupe WhatsApp.");
+    } finally {
+      setIsTestingBridge(false);
+    }
+  };
+
+  const handleAutoPublishCampaign = async (camp: AiMarketingCampaign, contentOverride?: string) => {
+    if (!permissions.canApproveMarketing && !permissions.canSendWhatsapp) {
+      flash("err", "Permission insuffisante pour publier dans le groupe WhatsApp.");
+      return;
+    }
+    setPublishingCampaignId(camp.id);
+    const effectiveContent = contentOverride ?? camp.content;
+    try {
+      const token = await getAuthBearerToken();
+      const res = await publishCampaignToWhatsappGroup(
+        {
+          campaignId: camp.id,
+          title: camp.title,
+          content: effectiveContent,
+          hashtags: camp.hashtags,
+          objective: camp.objective,
+          approvedBy: operatorLabel,
+          groupName: configDraft.whatsappGroupName,
+          provider: configDraft.whatsappBridgeProvider || "auto",
+        },
+        token
+      );
+      await saveAiCampaignCloud({
+        ...camp,
+        content: effectiveContent,
+        status: "published",
+        publishedAt: res.publishedAt || Date.now(),
+        approvedBy: operatorLabel,
+        autoPublishStatus: "sent",
+        autoPublishProvider: res.provider,
+        autoPublishError: "",
+        externalMessageId: res.externalMessageId,
+      });
+      setEditingCampaignId(null);
+      flash("ok", `Campagne approuvée et publiée automatiquement dans le groupe WhatsApp (${res.provider}) !`);
+    } catch (err: any) {
+      const errMsg = err?.message || "Erreur lors de la publication automatique dans le groupe WhatsApp.";
+      await saveAiCampaignCloud({
+        ...camp,
+        content: effectiveContent,
+        status: "approved",
+        approvedBy: operatorLabel,
+        autoPublishStatus: "failed",
+        autoPublishError: errMsg,
+      });
+      setEditingCampaignId(null);
+      flash("err", `Campagne approuvée, mais l'envoi auto a échoué : ${errMsg}`);
+    } finally {
+      setPublishingCampaignId(null);
+    }
+  };
+
   const handleUpdateCampaignStatus = async (
     camp: AiMarketingCampaign,
     status: AiMarketingCampaignStatus,
@@ -506,6 +710,39 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
       flash("err", "Permission insuffisante pour valider/refuser une campagne.");
       return;
     }
+
+    const shouldAutoPublishWhatsapp =
+      status === "approved" &&
+      camp.channel === "whatsapp_group" &&
+      configDraft.autoPublishWhatsappOnApprove !== false;
+
+    if (shouldAutoPublishWhatsapp) {
+      if (whatsappStatus?.groupBridge?.configured) {
+        await handleAutoPublishCampaign(camp, extra?.content);
+        return;
+      }
+      try {
+        await saveAiCampaignCloud({
+          ...camp,
+          status: "approved",
+          content: extra?.content ?? camp.content,
+          scheduledFor: extra?.scheduledFor ?? camp.scheduledFor,
+          approvedBy: operatorLabel,
+          autoPublishStatus: "skipped",
+          autoPublishError:
+            "Pont externe non configuré (WHATSAPP_GROUP_WEBHOOK_URL manquant dans Settings > Secrets).",
+        });
+        setEditingCampaignId(null);
+        flash(
+          "err",
+          "Campagne approuvée ! Pour qu'elle s'envoie automatiquement dans le groupe, configurez WHATSAPP_GROUP_WEBHOOK_URL dans Settings > Secrets (voir onglet WhatsApp Business)."
+        );
+      } catch (err: any) {
+        flash("err", err?.message || "Erreur mise à jour campagne.");
+      }
+      return;
+    }
+
     try {
       await saveAiCampaignCloud({
         ...camp,
@@ -538,10 +775,14 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
     }
     setIsSendingWa(true);
     try {
-      await sendWhatsappMessageOfficial({
-        recipientPhone: waRecipient,
-        message: waDirectMsg,
-      });
+      const token = await getAuthBearerToken();
+      await sendWhatsappMessageOfficial(
+        {
+          recipientPhone: waRecipient,
+          message: waDirectMsg,
+        },
+        token
+      );
       setWaDirectMsg("");
       flash("ok", "Message envoyé via Meta WhatsApp Business Cloud API.");
     } catch (err: any) {
@@ -1510,6 +1751,59 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
               </div>
             </div>
 
+            {/* Auto-Publish WhatsApp Group Control Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3.5 py-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Zap className={`h-4 w-4 shrink-0 ${whatsappStatus?.groupBridge?.configured ? "text-emerald-400" : "text-amber-400"}`} />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-['JetBrains_Mono'] text-[11px] font-bold text-white">
+                      Publication auto Groupe WhatsApp à l'approbation
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-['JetBrains_Mono'] text-[9px] font-bold ${
+                        whatsappStatus?.groupBridge?.configured
+                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                          : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                      }`}
+                    >
+                      {whatsappStatus?.groupBridge?.configured
+                        ? `PONT ACTIF (${BRIDGE_PROVIDER_LABELS[whatsappStatus.groupBridge.provider] || whatsappStatus.groupBridge.provider})`
+                        : "PONT NON CONFIGURÉ"}
+                    </span>
+                  </div>
+                  <p className="font-['Chakra_Petch'] text-[11px] text-[#94A3B8]">
+                    {configDraft.autoPublishWhatsappOnApprove !== false
+                      ? "Cliquer sur « Approuver » sur une campagne Groupe WhatsApp la publie automatiquement via votre pont externe."
+                      : "Mode manuel : l'approbation déplace la campagne dans la file sans envoi automatique."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {!whatsappStatus?.groupBridge?.configured && (
+                  <button
+                    type="button"
+                    onClick={() => setSubTab("whatsapp")}
+                    className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
+                  >
+                    Configurer le pont
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleAutoPublish}
+                  className={`rounded-lg border px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold transition ${
+                    configDraft.autoPublishWhatsappOnApprove !== false
+                      ? "border-emerald-500/50 bg-emerald-500/20 text-emerald-300"
+                      : "border-white/15 bg-white/5 text-[#94A3B8]"
+                  }`}
+                >
+                  {configDraft.autoPublishWhatsappOnApprove !== false ? "Auto : ACTIVÉ" : "Auto : DÉSACTIVÉ"}
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
               {filteredCampaigns.length === 0 ? (
                 <p className="py-12 text-center font-['Chakra_Petch'] text-xs text-[#7C8798]">
@@ -1519,6 +1813,7 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                 filteredCampaigns.map((camp) => {
                   const meta = CAMPAIGN_STATUS_META[camp.status] || CAMPAIGN_STATUS_META.draft;
                   const isEditing = editingCampaignId === camp.id;
+                  const isPublishing = publishingCampaignId === camp.id;
                   const fullCopyText = `${camp.content}${
                     camp.hashtags?.length ? `\n\n${camp.hashtags.join(" ")}` : ""
                   }`;
@@ -1537,6 +1832,21 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                             <span className={`rounded border px-2 py-0.5 font-['JetBrains_Mono'] text-[10px] font-bold ${meta.badgeClass}`}>
                               {meta.label}
                             </span>
+                            {camp.channel === "whatsapp_group" && camp.autoPublishStatus === "sent" && (
+                              <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-['JetBrains_Mono'] text-[10px] font-bold text-emerald-300">
+                                Publiée auto ✓ {camp.autoPublishProvider ? `(${camp.autoPublishProvider})` : ""}
+                              </span>
+                            )}
+                            {camp.channel === "whatsapp_group" && camp.autoPublishStatus === "failed" && (
+                              <span className="rounded border border-red-500/40 bg-red-500/15 px-2 py-0.5 font-['JetBrains_Mono'] text-[10px] font-bold text-red-300">
+                                Échec envoi auto
+                              </span>
+                            )}
+                            {camp.channel === "whatsapp_group" && camp.autoPublishStatus === "skipped" && (
+                              <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-['JetBrains_Mono'] text-[10px] font-bold text-amber-300">
+                                Pont non configuré
+                              </span>
+                            )}
                             {camp.scheduledFor && (
                               <span className="flex items-center gap-1 font-['JetBrains_Mono'] text-[10px] text-[#3E9BFF]">
                                 <Clock className="h-3 w-3" /> {camp.scheduledFor}
@@ -1592,6 +1902,12 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                         </div>
                       </div>
 
+                      {camp.autoPublishError && camp.autoPublishStatus !== "sent" && (
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-['Chakra_Petch'] text-[11px] text-amber-200">
+                          {camp.autoPublishError}
+                        </div>
+                      )}
+
                       {isEditing ? (
                         <div className="space-y-2.5">
                           <textarea
@@ -1611,6 +1927,7 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                               />
                             </div>
                             <button
+                              disabled={isPublishing}
                               onClick={() =>
                                 handleUpdateCampaignStatus(
                                   camp,
@@ -1621,9 +1938,13 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                                   }
                                 )
                               }
-                              className="rounded-lg bg-[#3E9BFF] px-3 py-1.5 font-['JetBrains_Mono'] text-[10px] font-bold text-white"
+                              className="rounded-lg bg-[#3E9BFF] px-3 py-1.5 font-['JetBrains_Mono'] text-[10px] font-bold text-white disabled:opacity-50"
                             >
-                              {editingCampaignSchedule ? "Enregistrer & Programmer" : "Enregistrer & Approuver"}
+                              {isPublishing
+                                ? "Publication en cours..."
+                                : editingCampaignSchedule
+                                ? "Enregistrer & Programmer"
+                                : "Enregistrer & Approuver"}
                             </button>
                           </div>
                         </div>
@@ -1647,20 +1968,51 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                       {permissions.canApproveMarketing && !isEditing && (
                         <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-2.5">
                           <button
+                            disabled={isPublishing}
                             onClick={() => handleUpdateCampaignStatus(camp, "approved")}
-                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
                           >
-                            Approuver
+                            {isPublishing ? (
+                              <>
+                                <RefreshCw className="h-3 w-3 animate-spin" />
+                                <span>Publication Groupe...</span>
+                              </>
+                            ) : (
+                              <span>
+                                {camp.channel === "whatsapp_group" &&
+                                configDraft.autoPublishWhatsappOnApprove !== false &&
+                                whatsappStatus?.groupBridge?.configured
+                                  ? "Approuver & Publier auto"
+                                  : "Approuver"}
+                              </span>
+                            )}
                           </button>
+                          {camp.channel === "whatsapp_group" &&
+                            (camp.status === "approved" || camp.status === "scheduled") && (
+                              <button
+                                disabled={isPublishing}
+                                onClick={() => handleAutoPublishCampaign(camp)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-600/25 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-emerald-200 hover:bg-emerald-600/40 disabled:opacity-50"
+                              >
+                                <Send className="h-3 w-3" />
+                                <span>
+                                  {camp.autoPublishStatus === "failed"
+                                    ? "Réessayer envoi auto"
+                                    : "Publier dans le Groupe"}
+                                </span>
+                              </button>
+                            )}
                           <button
+                            disabled={isPublishing}
                             onClick={() => handleUpdateCampaignStatus(camp, "published")}
-                            className="rounded-lg border border-purple-500/40 bg-purple-500/15 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-purple-300 hover:bg-purple-500/25"
+                            className="rounded-lg border border-purple-500/40 bg-purple-500/15 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-purple-300 hover:bg-purple-500/25 disabled:opacity-50"
                           >
                             Marquer publiée
                           </button>
                           <button
+                            disabled={isPublishing}
                             onClick={() => handleUpdateCampaignStatus(camp, "rejected")}
-                            className="rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-red-300 hover:bg-red-500/20"
+                            className="rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 font-['JetBrains_Mono'] text-[10px] font-bold text-red-300 hover:bg-red-500/20 disabled:opacity-50"
                           >
                             Refuser
                           </button>
@@ -1678,6 +2030,155 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
       {/* ==================== 5. WHATSAPP BUSINESS ==================== */}
       {subTab === "whatsapp" && (
         <div className="space-y-6">
+          {/* Option 2: External WhatsApp Group Bridge Config Panel */}
+          <form
+            onSubmit={handleSaveBridgeSettings}
+            className="rounded-2xl border border-emerald-500/30 bg-[#12151E] p-5 space-y-4"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Zap className="h-4 w-4 text-emerald-400" />
+                  <h2 className="font-['Orbitron'] text-sm font-bold text-white">
+                    PONT AUTOMATIQUE GROUPE WHATSAPP (WHAPI / EVOLUTION API / GREEN API / MAKE / N8N)
+                  </h2>
+                </div>
+                <p className="mt-1 font-['Chakra_Petch'] text-xs text-[#94A3B8]">
+                  Lorsqu'une campagne « Groupe WhatsApp » est approuvée dans Studio Marketing, le serveur l'envoie automatiquement dans votre groupe via ce pont externe sécurisé.
+                </p>
+              </div>
+              <span
+                className={`shrink-0 rounded-lg border px-3 py-1 font-['JetBrains_Mono'] text-xs font-bold ${
+                  whatsappStatus?.groupBridge?.configured
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                }`}
+              >
+                {whatsappStatus?.groupBridge?.configured ? "PONT GROUPE CONNECTÉ" : "PONT À CONFIGURER"}
+              </span>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3 text-xs font-['JetBrains_Mono']">
+              <div className="rounded-xl border border-white/10 bg-[#0A0D14] p-3 flex items-center justify-between">
+                <span>WHATSAPP_GROUP_WEBHOOK_URL</span>
+                <span className={whatsappStatus?.groupBridge?.hasWebhookUrl ? "text-emerald-400" : "text-amber-400"}>
+                  {whatsappStatus?.groupBridge?.hasWebhookUrl ? "OK" : "Manquant"}
+                </span>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-[#0A0D14] p-3 flex items-center justify-between">
+                <span>WHATSAPP_GROUP_ID</span>
+                <span className={whatsappStatus?.groupBridge?.hasGroupId ? "text-emerald-400" : "text-[#94A3B8]"}>
+                  {whatsappStatus?.groupBridge?.hasGroupId ? "OK" : "Optionnel (Make/n8n)"}
+                </span>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-[#0A0D14] p-3 flex items-center justify-between">
+                <span>WHATSAPP_GROUP_WEBHOOK_TOKEN</span>
+                <span className={whatsappStatus?.groupBridge?.hasWebhookToken ? "text-emerald-400" : "text-[#94A3B8]"}>
+                  {whatsappStatus?.groupBridge?.hasWebhookToken ? "OK" : "Optionnel"}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label className="block font-['JetBrains_Mono'] text-[11px] text-[#A0AEC0] mb-1.5">
+                  Format du pont externe
+                </label>
+                <select
+                  value={configDraft.whatsappBridgeProvider || "auto"}
+                  onChange={(e) =>
+                    setConfigDraft({
+                      ...configDraft,
+                      whatsappBridgeProvider: e.target.value as WhatsappBridgeProvider,
+                    })
+                  }
+                  className="w-full rounded-xl border border-white/10 bg-[#07090E] px-3 py-2 text-xs text-white focus:border-[#3E9BFF] focus:outline-none"
+                >
+                  {Object.entries(BRIDGE_PROVIDER_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-['JetBrains_Mono'] text-[11px] text-[#A0AEC0] mb-1.5">
+                  Nom du groupe WhatsApp (indicatif)
+                </label>
+                <input
+                  type="text"
+                  value={configDraft.whatsappGroupName || ""}
+                  onChange={(e) => setConfigDraft({ ...configDraft, whatsappGroupName: e.target.value })}
+                  placeholder="Ex: Communauté HOUSE GAME"
+                  className="w-full rounded-xl border border-white/10 bg-[#07090E] px-3 py-2 text-xs text-white focus:border-[#3E9BFF] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-end">
+                <label className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#07090E] px-3 py-2 text-xs text-white">
+                  <span className="font-['JetBrains_Mono'] text-[11px]">Envoi auto à l'approbation</span>
+                  <input
+                    type="checkbox"
+                    checked={configDraft.autoPublishWhatsappOnApprove !== false}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        autoPublishWhatsappOnApprove: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-emerald-500"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-[#07090E] p-3.5 text-xs font-['Chakra_Petch'] text-[#94A3B8] space-y-1.5">
+              <div className="font-['JetBrains_Mono'] text-[11px] font-bold text-white">
+                Variables à ajouter dans Settings &gt; Secrets pour activer l'envoi automatique :
+              </div>
+              <p>
+                • <strong className="text-white">WHATSAPP_GROUP_WEBHOOK_URL</strong> : URL HTTPS de votre passerelle (ex: Whapi <code className="text-[#3E9BFF]">https://gate.whapi.cloud/messages/text</code>, Evolution API, Green API ou Webhook Make/n8n).
+              </p>
+              <p>
+                • <strong className="text-white">WHATSAPP_GROUP_ID</strong> : identifiant du groupe WhatsApp (ex: <code className="text-[#3E9BFF]">120363xxxxxxxx@g.us</code>, requis pour Whapi / Evolution / Green API).
+              </p>
+              <p>
+                • <strong className="text-white">WHATSAPP_GROUP_WEBHOOK_TOKEN</strong> : clé API ou jeton Bearer du service externe (recommandé).
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={refreshWhatsappBridgeStatus}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 font-['JetBrains_Mono'] text-xs font-bold text-white hover:border-[#3E9BFF]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Actualiser le statut</span>
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={isTestingBridge || !whatsappStatus?.groupBridge?.configured}
+                  onClick={handleTestBridge}
+                  className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 font-['JetBrains_Mono'] text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{isTestingBridge ? "Test en cours..." : "Tester l'envoi au Groupe"}</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingBridge}
+                  className="rounded-xl bg-[#3E9BFF] px-4 py-2 font-['JetBrains_Mono'] text-xs font-bold text-white hover:bg-[#5aaaff] disabled:opacity-40"
+                >
+                  {isSavingBridge ? "Enregistrement..." : "Enregistrer réglages pont"}
+                </button>
+              </div>
+            </div>
+          </form>
+
           {/* Cloud API Truthful Config Panel */}
           <div className="rounded-2xl border border-white/10 bg-[#12151E] p-5 space-y-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1686,7 +2187,7 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                   INTÉGRATION OFFICIELLE META WHATSAPP BUSINESS CLOUD API
                 </h2>
                 <p className="mt-1 font-['Chakra_Petch'] text-xs text-[#7C8798]">
-                  Les réponses automatiques 1-to-1 utilisent l'API Cloud officielle Meta. Pour les groupes WhatsApp (où les bots automatisés sont interdits par Meta), diffusez en 1 clic les messages validés ci-dessous.
+                  Les réponses automatiques 1-to-1 utilisent l'API Cloud officielle Meta. Les campagnes Groupe WhatsApp utilisent le pont externe ci-dessus ou les boutons de partage ci-dessous.
                 </p>
               </div>
               <span
@@ -1772,18 +2273,47 @@ export const AiCenterTab: React.FC<AiCenterTabProps> = ({
                     const shareText = `${camp.content}${
                       camp.hashtags?.length ? `\n\n${camp.hashtags.join(" ")}` : ""
                     }`;
+                    const isPublishing = publishingCampaignId === camp.id;
                     return (
                       <div key={camp.id} className="rounded-xl border border-white/10 bg-[#0A0D14] p-4 space-y-3">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <h4 className="font-['Orbitron'] text-xs font-bold text-white">{camp.title}</h4>
-                          <span className="font-['JetBrains_Mono'] text-[10px] text-emerald-400">
-                            {CAMPAIGN_STATUS_META[camp.status].label}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            {camp.autoPublishStatus === "sent" && (
+                              <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-['JetBrains_Mono'] text-[10px] text-emerald-300">
+                                Envoyée auto ✓
+                              </span>
+                            )}
+                            <span className="font-['JetBrains_Mono'] text-[10px] text-emerald-400">
+                              {CAMPAIGN_STATUS_META[camp.status].label}
+                            </span>
+                          </div>
                         </div>
                         <p className="whitespace-pre-wrap font-['Chakra_Petch'] text-xs text-[#D6DCE6]">
                           {camp.content}
                         </p>
+                        {camp.autoPublishError && camp.autoPublishStatus !== "sent" && (
+                          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 font-['Chakra_Petch'] text-[11px] text-amber-200">
+                            {camp.autoPublishError}
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-2">
+                          {permissions.canApproveMarketing && camp.status !== "published" && (
+                            <button
+                              disabled={isPublishing}
+                              onClick={() => handleAutoPublishCampaign(camp)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 font-['JetBrains_Mono'] text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              <span>
+                                {isPublishing
+                                  ? "Envoi auto..."
+                                  : camp.autoPublishStatus === "failed"
+                                  ? "Réessayer envoi auto"
+                                  : "Publier auto dans le Groupe"}
+                              </span>
+                            </button>
+                          )}
                           <button
                             onClick={() => handleCopyText(`wa_${camp.id}`, shareText)}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-['JetBrains_Mono'] text-[11px] font-bold text-white hover:bg-emerald-500"
