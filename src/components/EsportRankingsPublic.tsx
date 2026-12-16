@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { CompetitionRanking, CompetitionRankingEntry, Tournament } from "../types";
 import {
   Crown,
@@ -36,6 +36,15 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
   hasAdminAccess = false,
   onGoToAdminRankings,
 }) => {
+  const sectionTopRef = useRef<HTMLElement>(null);
+  const isPalmaresEntry = (r: CompetitionRanking, meta?: Tournament): boolean => {
+    const combinedTitle = `${r.tournamentTitle || ""} ${meta?.title || ""}`.toLowerCase();
+    if (/esport\s*ranking/i.test(combinedTitle)) return true;
+    if (meta?.isArchived) return true;
+    if (meta?.status === "Terminé" || meta?.status === "Archivé") return true;
+    return false;
+  };
+
   // Ensure every published ranking has deterministic stats and positions
   const publishedRankings = useMemo(() => {
     return rankings
@@ -52,40 +61,89 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
       .sort((a, b) => (b.publishedAt || b.updatedAt) - (a.publishedAt || a.updatedAt));
   }, [rankings, tournaments]);
 
-  // Distinct game categories available in published rankings
+  const palmaresRankings = useMemo(
+    () =>
+      publishedRankings.filter((r) => {
+        const meta = tournaments.find((t) => t.id === r.tournamentId);
+        return isPalmaresEntry(r, meta);
+      }),
+    [publishedRankings, tournaments]
+  );
+
+  const categoryRankings = useMemo(
+    () =>
+      publishedRankings.filter((r) => {
+        const meta = tournaments.find((t) => t.id === r.tournamentId);
+        return !isPalmaresEntry(r, meta);
+      }),
+    [publishedRankings, tournaments]
+  );
+
+  const [viewSection, setViewSection] = useState<"categories" | "palmares">(() => {
+    if (
+      propSelectedTournamentId &&
+      palmaresRankings.some((r) => r.tournamentId === propSelectedTournamentId)
+    ) {
+      return "palmares";
+    }
+    if (categoryRankings.length === 0 && palmaresRankings.length > 0) {
+      return "palmares";
+    }
+    return "categories";
+  });
+
+  const sectionRankings = useMemo(
+    () => (viewSection === "palmares" ? palmaresRankings : categoryRankings),
+    [viewSection, palmaresRankings, categoryRankings]
+  );
+
+  // Distinct game categories available in active section rankings
   const categories = useMemo(() => {
     const set = new Set<string>();
-    publishedRankings.forEach((r) => {
+    sectionRankings.forEach((r) => {
       const cat = (r.gameCategory || r.game || "").trim();
       if (cat) set.add(cat);
     });
     return Array.from(set);
-  }, [publishedRankings]);
+  }, [sectionRankings]);
 
   const [selectedCategory, setSelectedCategory] = useState<string>("Toutes");
 
   const filteredRankings = useMemo(() => {
-    if (selectedCategory === "Toutes") return publishedRankings;
-    return publishedRankings.filter(
+    if (selectedCategory === "Toutes") return sectionRankings;
+    return sectionRankings.filter(
       (r) =>
         (r.gameCategory || r.game || "").trim().toLowerCase() ===
         selectedCategory.trim().toLowerCase()
     );
-  }, [publishedRankings, selectedCategory]);
+  }, [sectionRankings, selectedCategory]);
 
   const [selectedTournamentId, setSelectedTournamentId] = useState<string>(
-    propSelectedTournamentId || publishedRankings[0]?.tournamentId || ""
+    propSelectedTournamentId || sectionRankings[0]?.tournamentId || publishedRankings[0]?.tournamentId || ""
   );
 
   useEffect(() => {
-    if (
-      propSelectedTournamentId &&
-      publishedRankings.some((r) => r.tournamentId === propSelectedTournamentId)
-    ) {
-      setSelectedTournamentId((prev) => (prev === propSelectedTournamentId ? prev : propSelectedTournamentId));
-      setSelectedCategory((prev) => (prev === "Toutes" ? prev : "Toutes"));
+    if (!propSelectedTournamentId) return;
+    if (palmaresRankings.some((r) => r.tournamentId === propSelectedTournamentId)) {
+      setViewSection("palmares");
+      setSelectedTournamentId((prev) =>
+        prev === propSelectedTournamentId ? prev : propSelectedTournamentId
+      );
+      setSelectedCategory("Toutes");
+    } else if (categoryRankings.some((r) => r.tournamentId === propSelectedTournamentId)) {
+      setViewSection("categories");
+      setSelectedTournamentId((prev) =>
+        prev === propSelectedTournamentId ? prev : propSelectedTournamentId
+      );
+      setSelectedCategory("Toutes");
     }
-  }, [propSelectedTournamentId, publishedRankings]);
+  }, [propSelectedTournamentId, palmaresRankings, categoryRankings]);
+
+  useEffect(() => {
+    if (viewSection === "categories" && categoryRankings.length === 0 && palmaresRankings.length > 0) {
+      setViewSection("palmares");
+    }
+  }, [viewSection, categoryRankings.length, palmaresRankings.length]);
 
   useEffect(() => {
     if (
@@ -181,13 +239,72 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
   }
 
   return (
-    <section className="space-y-8 animate-fadeIn">
-      {/* Category & Competition Selector Header */}
+    <section ref={sectionTopRef} className="space-y-8 animate-fadeIn">
+      {/* Section Switcher: Classements Officiels par Catégorie vs Palmarès */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            sfx.playClick();
+            setViewSection("categories");
+            setSelectedCategory("Toutes");
+          }}
+          className={`flex items-center gap-2 rounded-2xl border px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold transition cursor-pointer ${
+            viewSection === "categories"
+              ? "border-emerald-400 bg-emerald-500/20 text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.25)]"
+              : "border-white/10 bg-[#0E121B] text-slate-300 hover:border-white/25 hover:text-white"
+          }`}
+        >
+          <Trophy size={14} className={viewSection === "categories" ? "text-emerald-400" : "text-slate-400"} />
+          <span>CLASSEMENTS OFFICIELS PAR CATÉGORIE</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-black tabular-nums ${
+              viewSection === "categories" ? "bg-emerald-400 text-slate-950" : "bg-white/10 text-slate-300"
+            }`}
+          >
+            {categoryRankings.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            sfx.playClick();
+            setViewSection("palmares");
+            setSelectedCategory("Toutes");
+          }}
+          className={`flex items-center gap-2 rounded-2xl border px-4 py-2.5 font-['JetBrains_Mono'] text-xs font-bold transition cursor-pointer ${
+            viewSection === "palmares"
+              ? "border-amber-400 bg-amber-500/20 text-amber-300 shadow-[0_0_18px_rgba(245,158,11,0.25)]"
+              : "border-white/10 bg-[#0E121B] text-slate-300 hover:border-amber-500/40 hover:text-amber-200"
+          }`}
+        >
+          <Crown size={14} className={viewSection === "palmares" ? "text-amber-400" : "text-amber-400/70"} />
+          <span>PALMARÈS</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-black tabular-nums ${
+              viewSection === "palmares" ? "bg-amber-400 text-slate-950" : "bg-amber-500/20 text-amber-300"
+            }`}
+          >
+            {palmaresRankings.length}
+          </span>
+        </button>
+      </div>
+
+      {/* Category / Palmarès & Competition Selector Header */}
       <div className="rounded-3xl border border-white/10 bg-[#0E121B] p-4 sm:p-5 space-y-4 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-['JetBrains_Mono'] text-xs font-bold text-emerald-400">
-            <Trophy size={15} />
-            <span>CLASSEMENTS OFFICIELS PAR CATÉGORIE ({publishedRankings.length})</span>
+          <div
+            className={`flex items-center gap-2 font-['JetBrains_Mono'] text-xs font-bold ${
+              viewSection === "palmares" ? "text-amber-400" : "text-emerald-400"
+            }`}
+          >
+            {viewSection === "palmares" ? <Crown size={15} /> : <Trophy size={15} />}
+            <span>
+              {viewSection === "palmares"
+                ? `PALMARÈS OFFICIEL (${palmaresRankings.length})`
+                : `CLASSEMENTS OFFICIELS PAR CATÉGORIE (${categoryRankings.length})`}
+            </span>
           </div>
 
           {hasAdminAccess && onGoToAdminRankings && activeRanking && (
@@ -224,7 +341,7 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
                   : "border border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
               }`}
             >
-              Toutes ({publishedRankings.length})
+              Toutes ({sectionRankings.length})
             </button>
             {categories.map((cat) => (
               <button
@@ -246,41 +363,49 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
           </div>
         )}
 
-        {/* Independent Competitions within Category */}
-        <div className="flex flex-wrap gap-2.5">
-          {filteredRankings.map((r) => {
-            const isSelected = activeRanking?.tournamentId === r.tournamentId;
-            const winner = r.entries.find((e) => e.position === 1) || r.entries[0];
-            return (
-              <button
-                key={r.tournamentId}
-                type="button"
-                onClick={() => {
-                  sfx.playClick();
-                  setSelectedTournamentId(r.tournamentId);
-                  onSelectTournamentId?.(r.tournamentId);
-                }}
-                className={`flex flex-col items-start rounded-2xl border px-4 py-2.5 text-left transition cursor-pointer ${
-                  isSelected
-                    ? "border-amber-400 bg-amber-500/15 shadow-[0_0_20px_rgba(245,158,11,0.2)]"
-                    : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span className="font-['JetBrains_Mono'] text-[10px] font-bold text-[#3E9BFF]">
-                  {r.gameCategory || r.game || "E-Sport"}
-                </span>
-                <span className="font-['Orbitron'] text-xs font-bold text-white">
-                  {r.tournamentTitle}
-                </span>
-                {winner && (
-                  <span className="mt-1 font-['JetBrains_Mono'] text-[10px] text-amber-300">
-                    🏆 Leader : {winner.gamerTag} ({winner.points ?? 0} pts)
+        {/* Independent Competitions within Category / Palmarès */}
+        {filteredRankings.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-center font-['Chakra_Petch'] text-xs sm:text-sm text-slate-400">
+            {viewSection === "palmares"
+              ? "Aucune édition archivée dans le palmarès pour le moment."
+              : "Aucun classement de catégorie actif pour le moment."}
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2.5">
+            {filteredRankings.map((r) => {
+              const isSelected = activeRanking?.tournamentId === r.tournamentId;
+              const winner = r.entries.find((e) => e.position === 1) || r.entries[0];
+              return (
+                <button
+                  key={r.tournamentId}
+                  type="button"
+                  onClick={() => {
+                    sfx.playClick();
+                    setSelectedTournamentId(r.tournamentId);
+                    onSelectTournamentId?.(r.tournamentId);
+                  }}
+                  className={`flex flex-col items-start rounded-2xl border px-4 py-2.5 text-left transition cursor-pointer ${
+                    isSelected
+                      ? "border-amber-400 bg-amber-500/15 shadow-[0_0_20px_rgba(245,158,11,0.2)]"
+                      : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <span className="font-['JetBrains_Mono'] text-[10px] font-bold text-[#3E9BFF]">
+                    {r.gameCategory || r.game || "E-Sport"}
                   </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                  <span className="font-['Orbitron'] text-xs font-bold text-white">
+                    {r.tournamentTitle}
+                  </span>
+                  {winner && (
+                    <span className="mt-1 font-['JetBrains_Mono'] text-[10px] text-amber-300">
+                      🏆 {viewSection === "palmares" ? "Champion" : "Leader"} : {winner.gamerTag} ({winner.points ?? 0} pts)
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Active Competition Podium Showcase */}
@@ -290,7 +415,11 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
             <div className="text-center space-y-2.5">
               <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/10 px-3.5 py-1 text-xs font-['JetBrains_Mono'] font-bold text-amber-300">
                 <Crown size={14} />
-                <span>CLASSEMENT OFFICIEL HOUSE GAME ESPORT</span>
+                <span>
+                  {viewSection === "palmares"
+                    ? "PALMARÈS OFFICIEL HOUSE GAME ESPORT"
+                    : "CLASSEMENT OFFICIEL HOUSE GAME ESPORT"}
+                </span>
               </div>
               <h2 className="font-['Orbitron'] text-2xl sm:text-3xl font-black text-white tracking-tight">
                 {activeRanking.tournamentTitle}
@@ -562,6 +691,78 @@ export const EsportRankingsPublic: React.FC<EsportRankingsPublicProps> = ({
             )}
           </div>
         </>
+      )}
+
+      {/* Palmarès Quick Spotlight when browsing Categories */}
+      {viewSection === "categories" && palmaresRankings.length > 0 && (
+        <div className="rounded-3xl border border-amber-500/30 bg-gradient-to-br from-[#14110A] via-[#0E121B] to-[#0B0F17] p-5 sm:p-6 shadow-xl space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+            <div>
+              <div className="inline-flex items-center gap-1.5 font-['JetBrains_Mono'] text-xs font-bold text-amber-400">
+                <Crown size={14} />
+                <span>PALMARÈS OFFICIEL ({palmaresRankings.length})</span>
+              </div>
+              <p className="font-['Chakra_Petch'] text-xs text-slate-400 mt-0.5">
+                Éditions précédentes et classements archivés conservés au palmarès HOUSE GAME.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                sfx.playClick();
+                setViewSection("palmares");
+                setSelectedCategory("Toutes");
+                if (palmaresRankings[0]) {
+                  setSelectedTournamentId(palmaresRankings[0].tournamentId);
+                  onSelectTournamentId?.(palmaresRankings[0].tournamentId);
+                }
+                sectionTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className="self-start sm:self-auto flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-3.5 py-2 font-['JetBrains_Mono'] text-xs font-bold text-amber-300 transition cursor-pointer"
+            >
+              <Crown size={13} />
+              <span>Ouvrir le Palmarès</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {palmaresRankings.map((p) => {
+              const champ = p.entries.find((e) => e.position === 1) || p.entries[0];
+              return (
+                <button
+                  key={p.tournamentId}
+                  type="button"
+                  onClick={() => {
+                    sfx.playClick();
+                    setViewSection("palmares");
+                    setSelectedCategory("Toutes");
+                    setSelectedTournamentId(p.tournamentId);
+                    onSelectTournamentId?.(p.tournamentId);
+                    sectionTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  className="flex flex-col items-start gap-1.5 rounded-2xl border border-amber-500/25 bg-white/[0.03] hover:border-amber-400/60 hover:bg-amber-500/10 p-4 text-left transition cursor-pointer"
+                >
+                  <span className="font-['JetBrains_Mono'] text-[10px] font-bold text-[#3E9BFF]">
+                    {p.gameCategory || p.game || "E-Sport"}
+                  </span>
+                  <span className="font-['Orbitron'] text-xs sm:text-sm font-bold text-white">
+                    {p.tournamentTitle}
+                  </span>
+                  {p.date && (
+                    <span className="font-['JetBrains_Mono'] text-[10px] text-slate-400">
+                      {p.date}
+                    </span>
+                  )}
+                  {champ && (
+                    <span className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 font-['JetBrains_Mono'] text-[11px] font-bold text-amber-300">
+                      🏆 Champion : {champ.gamerTag} ({champ.points ?? 0} pts)
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
     </section>
   );
