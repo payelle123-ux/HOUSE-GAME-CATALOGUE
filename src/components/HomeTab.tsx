@@ -1,10 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import {
-  ShoppingBag,
-  Wrench,
-  Trophy,
   ArrowRight,
-  Sparkles,
   Award,
   ExternalLink,
   Edit3,
@@ -16,7 +12,6 @@ import {
   CheckCircle2,
   Loader2,
   Image as ImageIcon,
-  Bot,
   Plus,
   Trash2,
   Globe,
@@ -45,7 +40,6 @@ import {
   subscribeToEsportBannerConfig,
 } from "../services/esportService";
 import { AnimatedCounter } from "./AnimatedCounter";
-import { GamingParticles } from "./GamingParticles";
 import { ScrollReveal } from "./ScrollReveal";
 import { sfx } from "../services/soundEffects";
 
@@ -642,105 +636,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 <span>Changer la bannière</span>
               </button>
             )}
-          </div>
-        </div>
-      </section>
-
-      {/* Hero Section — Court & Impactant */}
-      <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0C0F17] shadow-2xl hud-box group">
-        <div className="absolute inset-0 bg-gradient-to-r from-[#07090E] via-[#07090E]/90 to-transparent z-10" />
-        <div className="pointer-events-none absolute inset-0 cyber-grid-pattern opacity-25 z-10" />
-        <GamingParticles />
-
-        <img
-          src={homeContent.bannerImage || OFFICIAL_BANNER_SRC}
-          alt="Univers Gaming Center & Arène eSport HOUSE GAME Yaoundé Cameroun"
-          loading="lazy"
-          decoding="async"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-25 mix-blend-luminosity filter saturate-150 transition-transform duration-700 group-hover:scale-105"
-        />
-
-        <div className="relative z-20 max-w-3xl p-6 sm:p-10 lg:p-12 space-y-5">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#FF4438]/40 bg-[#FF4438]/10 px-3.5 py-1.5 font-['JetBrains_Mono'] text-xs font-bold text-[#FF4438] shadow-[0_0_15px_rgba(255,68,56,0.25)]">
-            <span className="h-2 w-2 rounded-full bg-[#FF4438] animate-pulse" />
-            <span>HOUSE GAME CAMEROUN • YAOUNDÉ (TOTAL JOUVENCE)</span>
-          </div>
-
-          <h1 className="font-['Orbitron'] text-2xl sm:text-4xl lg:text-5xl font-black text-white leading-tight hover-glitch transition-all cursor-default">
-            {homeContent.heroTitle || "HOUSE GAME CAMEROUN — GAMING CENTER, BOUTIQUE PS5/PS4 & ESPORT À YAOUNDÉ"}
-          </h1>
-
-          <p className="font-['Chakra_Petch'] text-sm sm:text-base text-[#A0AEC0] leading-relaxed max-w-2xl">
-            {homeContent.heroSubtitle ||
-              "Salle de jeux vidéo à Yaoundé, vente de consoles PS5, PS4, PS3, Xbox & Nintendo, accessoires gaming certifiés, réparation consoles et tournois eSport au Cameroun."}
-          </p>
-
-          <div className="flex flex-wrap items-center gap-3 pt-3">
-            <button
-              onClick={() => {
-                sfx.playClick();
-                onNavigateTab("shop");
-              }}
-              onMouseEnter={() => sfx.playHover()}
-              id="cta-shop-btn"
-              className="gaming-btn btn-tap btn-sheen flex items-center gap-2 rounded-xl border border-[#FF4438]/60 bg-[#FF4438] px-5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-white shadow-[0_0_20px_rgba(255,68,56,0.4)] transition hover:bg-[#ff6459] hover:shadow-[0_0_30px_rgba(255,68,56,0.6)] active:scale-95 cursor-pointer"
-            >
-              <ShoppingBag size={16} />
-              <span>BOUTIQUE</span>
-              <ArrowRight size={14} />
-            </button>
-
-            <button
-              onClick={() => {
-                sfx.playClick();
-                onNavigateTab("events");
-              }}
-              onMouseEnter={() => sfx.playHover()}
-              id="cta-events-btn"
-              className="gaming-btn btn-tap flex items-center gap-2 rounded-xl border border-purple-500/40 bg-purple-500/15 px-5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-purple-300 transition hover:bg-purple-500/25 hover:border-purple-400 active:scale-95 cursor-pointer"
-            >
-              <Trophy size={16} />
-              <span>HG EVENT</span>
-            </button>
-
-            <button
-              onClick={() => {
-                sfx.playClick();
-                onNavigateTab("service");
-              }}
-              onMouseEnter={() => sfx.playHover()}
-              id="cta-service-btn"
-              className="gaming-btn btn-tap flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-cyan-300 transition hover:bg-cyan-500/20 hover:border-cyan-400 active:scale-95 cursor-pointer"
-            >
-              <Wrench size={16} />
-              <span>HG SERVICE</span>
-            </button>
-
-            <button
-              onClick={() => {
-                sfx.playClick();
-                onNavigateTab("campus");
-              }}
-              onMouseEnter={() => sfx.playHover()}
-              id="cta-campus-btn"
-              className="gaming-btn btn-tap flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/20 hover:border-emerald-400 active:scale-95 cursor-pointer"
-            >
-              <Sparkles size={16} />
-              <span>HG CAMPUS</span>
-            </button>
-
-            <button
-              onClick={() => {
-                sfx.playClick();
-                window.dispatchEvent(new CustomEvent("open-hg-ai"));
-              }}
-              onMouseEnter={() => sfx.playHover()}
-              id="cta-ai-master-btn"
-              className="gaming-btn btn-tap btn-sheen flex items-center gap-2 rounded-xl border border-cyan-400/60 bg-cyan-500/15 px-5 py-3 font-['JetBrains_Mono'] text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25 hover:border-cyan-300 hover:shadow-[0_0_20px_rgba(0,240,255,0.4)] active:scale-95 cursor-pointer"
-            >
-              <Bot size={16} className="text-cyan-400 animate-pulse" />
-              <span>IA GAME MASTER</span>
-            </button>
           </div>
         </div>
       </section>

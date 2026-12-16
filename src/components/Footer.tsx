@@ -38,12 +38,12 @@ export const Footer: React.FC<FooterProps> = ({
   const footerLinks: Array<{ tab: NavTabId; href: string; label: string }> = [
     { tab: "home", href: "/", label: "Accueil HOUSE GAME" },
     { tab: "about", href: "/qui-sommes-nous", label: "Qui sommes-nous" },
-    { tab: "shop", href: "/boutique", label: "Boutique PS5 / PS4 / Xbox" },
-    { tab: "activities", href: "/activites", label: "Salle Gaming Yaoundé" },
-    { tab: "events", href: "/evenements", label: "HG Event" },
+    { tab: "shop", href: "/boutique", label: "Boutique Gaming" },
+    { tab: "activities", href: "/activites", label: "Gaming Center Yaoundé" },
+    { tab: "events", href: "/evenements", label: "Divertissement & HG Event" },
     { tab: "campus", href: "/campus", label: "HG Campus" },
     { tab: "service", href: "/reparation-console", label: "Réparation Consoles" },
-    { tab: "esport", href: "/esport", label: "Tournois eSport Cameroun" },
+    { tab: "esport", href: "/esport", label: "eSport & Tournois Cameroun" },
     { tab: "blog", href: "/actualites", label: "Guides & Actualités" },
   ];
   const payelleNum = shopInfo.phonePayelle || "+237 658 413 269";
@@ -265,7 +265,7 @@ export const Footer: React.FC<FooterProps> = ({
         {/* Bottom copyright — Doublon "La qualité n'a pas de prix" supprimé */}
         <div className="mt-6 border-t border-white/5 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-['JetBrains_Mono']">
           <span className="text-slate-400">
-            © {new Date().getFullYear()} <strong className="text-white">House Game Cameroun</strong> — Gaming Center, Boutique & eSport à Yaoundé. Tous droits réservés.
+            © {new Date().getFullYear()} <strong className="text-white">House Game Cameroun</strong> — Gaming Center, Boutique, eSport & Divertissement à Yaoundé. Tous droits réservés.
           </span>
           <span className="text-slate-500">
             Yaoundé, Cameroun • Contact : {emailAddr}

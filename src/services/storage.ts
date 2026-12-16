@@ -287,6 +287,7 @@ export function loadHomeContent(): HomeContent {
       ...INITIAL_HOME_CONTENT,
       ...parsed,
       partners: Array.isArray(parsed.partners) ? parsed.partners : INITIAL_HOME_CONTENT.partners,
+      hiddenTabs: Array.isArray(parsed.hiddenTabs) ? parsed.hiddenTabs : [],
       socialLinks: {
         ...(INITIAL_HOME_CONTENT.socialLinks || {}),
         ...(parsed.socialLinks || {}),

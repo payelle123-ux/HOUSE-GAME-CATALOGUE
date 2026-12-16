@@ -387,6 +387,7 @@ export default function App() {
   const [isCustomTabModalOpen, setIsCustomTabModalOpen] = useState<boolean>(false);
   const [editingCustomTab, setEditingCustomTab] = useState<CustomTab | null>(null);
   const [customTabToDelete, setCustomTabToDelete] = useState<CustomTab | null>(null);
+  const [officialTabToDelete, setOfficialTabToDelete] = useState<{ id: string; label: string } | null>(null);
 
   const [isCustomTabItemModalOpen, setIsCustomTabItemModalOpen] = useState<boolean>(false);
   const [editingCustomTabItem, setEditingCustomTabItem] = useState<CustomTabItem | null>(null);
@@ -1176,9 +1177,30 @@ export default function App() {
     }
 
     if (activeTab === tab.id) {
-      setActiveTab("home");
+      navigateToTab("home");
     }
     setCustomTabToDelete(null);
+  };
+
+  const handleDeleteOfficialTab = async (tabInfo: { id: string; label: string }) => {
+    const currentHidden = Array.isArray(homeContent.hiddenTabs) ? homeContent.hiddenTabs : [];
+    if (!currentHidden.includes(tabInfo.id)) {
+      await handleSaveHomeContent({
+        ...homeContent,
+        hiddenTabs: [...currentHidden, tabInfo.id],
+      });
+    }
+    if (activeTab === tabInfo.id || (tabInfo.id === "service" && activeTab === "repair")) {
+      navigateToTab("home");
+    }
+    setOfficialTabToDelete(null);
+  };
+
+  const handleRestoreHiddenTabs = async () => {
+    await handleSaveHomeContent({
+      ...homeContent,
+      hiddenTabs: [],
+    });
   };
 
   // Custom Tab Item Handlers
@@ -1423,12 +1445,16 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={(tabId) => navigateToTab(tabId)}
         customTabs={customTabs}
+        hiddenTabs={homeContent.hiddenTabs || []}
         isAdmin={isAdmin}
         pendingEsportCount={isAdmin ? esportRegistrations.filter((r) => r.status === "en attente").length : 0}
         onOpenCreateTabModal={() => {
           setEditingCustomTab(null);
           setIsCustomTabModalOpen(true);
         }}
+        onDeleteCustomTab={(tab) => setCustomTabToDelete(tab)}
+        onDeleteOfficialTab={(id, label) => setOfficialTabToDelete({ id, label })}
+        onRestoreHiddenTabs={handleRestoreHiddenTabs}
         cartCount={totalCartCount}
       />
 
@@ -2144,6 +2170,41 @@ export default function App() {
                 className="rounded-lg bg-red-600 px-4 py-2 text-white shadow-[0_0_15px_rgba(239,68,68,0.4)] hover:bg-red-500"
               >
                 Supprimer l'onglet
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete / Hide Official Top Tab */}
+      {officialTabToDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setOfficialTabToDelete(null);
+          }}
+        >
+          <div className="w-full max-w-sm rounded-xl border border-red-500/30 bg-[#12151E] p-6 shadow-2xl">
+            <h3 className="font-['Orbitron'] text-base font-bold text-white mb-2">
+              SUPPRIMER CE BOUTON ?
+            </h3>
+            <p className="font-['Chakra_Petch'] text-xs text-[#7C8798] mb-6">
+              Retirer le bouton <strong className="text-white">"{officialTabToDelete.label}"</strong> de la barre de navigation du haut ? Vous pourrez le restaurer à tout moment en mode administrateur.
+            </p>
+            <div className="flex justify-end gap-3 font-['JetBrains_Mono'] text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setOfficialTabToDelete(null)}
+                className="rounded-lg px-4 py-2 text-[#7C8798] hover:text-white cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteOfficialTab(officialTabToDelete)}
+                className="rounded-lg bg-red-600 px-4 py-2 text-white shadow-[0_0_15px_rgba(239,68,68,0.4)] hover:bg-red-500 cursor-pointer"
+              >
+                Supprimer
               </button>
             </div>
           </div>

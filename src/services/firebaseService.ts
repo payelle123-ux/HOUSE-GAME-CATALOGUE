@@ -978,6 +978,7 @@ export function subscribeToHomeContent(
           ...data,
           bannerImage: banner,
           partners: Array.isArray(data.partners) ? data.partners : INITIAL_HOME_CONTENT.partners,
+          hiddenTabs: Array.isArray(data.hiddenTabs) ? data.hiddenTabs : [],
           socialLinks: {
             ...(INITIAL_HOME_CONTENT.socialLinks || {}),
             ...(data.socialLinks || {}),

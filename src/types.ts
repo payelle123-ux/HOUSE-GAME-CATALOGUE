@@ -357,6 +357,7 @@ export interface HomeContent {
   partners?: HomePartner[];
   aboutText?: string;
   socialLinks?: SocialPlatforms;
+  hiddenTabs?: string[];
 }
 
 export type NavTabId =

@@ -348,11 +348,11 @@ export function applyPageSeo(params: ApplySeoParams) {
     .filter(Boolean);
 
   // Determine route SEO title, description, keywords, canonical, ogType, ogImage
-  let title = "HOUSE GAME Cameroun – Gaming Center, Boutique PS5/PS4 & eSport Yaoundé";
+  let title = "HOUSE GAME Cameroun – Gaming Center, Boutique, eSport & Divertissement";
   let description =
-    "HOUSE GAME Yaoundé (Derrière Total Jouvence) : salle de jeux vidéo PS5/VR, boutique consoles PS4/PS5/Xbox/Nintendo, manettes, réparation atelier et tournois eSport au Cameroun.";
+    "House Game Cameroun à Yaoundé : Gaming Center (PS5, VR, PC), Boutique consoles & accessoires, tournois eSport officiels et Divertissement gaming.";
   let keywords =
-    "HOUSE GAME CAMEROUN, HOUSE GAME YAOUNDÉ, GAMING CENTER CAMEROUN, SALLE DE JEUX VIDÉO YAOUNDÉ, VENTE PS4 CAMEROUN, VENTE PS5 CAMEROUN, BOUTIQUE JEUX VIDÉO CAMEROUN, ACCESSOIRES GAMING, ESPORT CAMEROUN, RÉPARATION CONSOLE YAOUNDÉ";
+    "HOUSE GAME CAMEROUN, GAMING CENTER CAMEROUN, BOUTIQUE GAMING CAMEROUN, ESPORT CAMEROUN, DIVERTISSEMENT YAOUNDÉ, HOUSE GAME YAOUNDÉ, SALLE DE JEUX VIDÉO YAOUNDÉ, VENTE PS5 PS4 CAMEROUN, ACCESSOIRES GAMING, RÉPARATION CONSOLE YAOUNDÉ";
   let canonicalPath = getCanonicalPath(activeTab);
   let robots = "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1";
   let ogType = "website";
@@ -360,11 +360,11 @@ export function applyPageSeo(params: ApplySeoParams) {
   let breadcrumbName = "Accueil";
 
   if (activeTab === "about") {
-    title = "Qui sommes-nous ? Gaming Center & Équipe | HOUSE GAME Yaoundé Cameroun";
+    title = "Qui sommes-nous ? Gaming Center & Divertissement | HOUSE GAME Cameroun";
     description =
-      "Découvrez HOUSE GAME SARL à Yaoundé (Derrière Total Jouvence) : photos de notre salle gaming, notre équipe et notre vision du jeu vidéo et de l'eSport au Cameroun.";
+      "Découvrez HOUSE GAME SARL à Yaoundé : Gaming Center, Boutique consoles, tournois eSport, réparation atelier et espace de Divertissement au Cameroun.";
     keywords =
-      "HOUSE GAME Cameroun, Qui sommes-nous HOUSE GAME, salle gaming Yaoundé, espace gaming Yaoundé Total Jouvence";
+      "HOUSE GAME Cameroun, Qui sommes-nous HOUSE GAME, Gaming Center Yaoundé, Divertissement Yaoundé Total Jouvence";
     breadcrumbName = "Qui sommes-nous";
   } else if (activeTab === "shop") {
     if (selectedProduct) {
@@ -387,18 +387,18 @@ export function applyPageSeo(params: ApplySeoParams) {
       breadcrumbName = selectedCategory && selectedCategory !== "Tous" ? `Boutique - ${selectedCategory}` : "Boutique";
     }
   } else if (activeTab === "activities") {
-    title = "Salle de Jeux Vidéo à Yaoundé & Gaming Center | Activités HOUSE GAME";
+    title = "Gaming Center Yaoundé & Divertissement | Salle de Jeux HOUSE GAME Cameroun";
     description =
-      "Jouez sur PS5, PS4, PC gaming, réalité virtuelle (VR), rétro gaming et Just Dance dans notre Gaming Center derrière Total Jouvence à Yaoundé, Cameroun.";
+      "Jouez sur PS5, PS4, PC gaming, réalité virtuelle (VR), rétro gaming et Just Dance dans notre Gaming Center & espace Divertissement à Yaoundé, Cameroun.";
     keywords =
-      "Salle de jeux vidéo à Yaoundé, Gaming Center Cameroun, Espace gaming Yaoundé, Réalité virtuelle Yaoundé, Rétro gaming Cameroun";
+      "Gaming Center Yaoundé, Divertissement Yaoundé, Salle de jeux vidéo à Yaoundé, Gaming Center Cameroun, Réalité virtuelle Yaoundé";
     breadcrumbName = "Nos Activités";
   } else if (activeTab === "events") {
-    title = "HG Event : Événements Gaming & Culture Geek à Yaoundé | HOUSE GAME";
+    title = "Divertissement & Événements Gaming Yaoundé (HG Event) | HOUSE GAME Cameroun";
     description =
-      "Apéro Gaming, House Game Day, HG Challenge, Afro-Respawn et Fashion Week Otaku : vivez les grands événements gaming au Cameroun avec HOUSE GAME.";
+      "Apéro Gaming, House Game Day, HG Challenge, Afro-Respawn et Fashion Week Otaku : vivez le meilleur du Divertissement gaming au Cameroun avec HOUSE GAME.";
     keywords =
-      "Événements gaming Cameroun, HG Event Yaoundé, Apéro Gaming Yaoundé, Afro-Respawn Cameroun, HOUSE GAME Event";
+      "Divertissement gaming Cameroun, Événements gaming Cameroun, HG Event Yaoundé, Apéro Gaming Yaoundé, HOUSE GAME Event";
     breadcrumbName = "HG Event";
   } else if (activeTab === "campus") {
     title = "HG Campus : Formation Gaming, Streaming & Métiers Numériques | HOUSE GAME";
@@ -483,7 +483,7 @@ export function applyPageSeo(params: ApplySeoParams) {
       alternateName: ["HOUSE GAME", "House Game Cameroun", "House Game Yaoundé"],
       url: SITE_ORIGIN,
       description:
-        "Enseigne spécialisée dans l'univers du gaming au Cameroun : Gaming Center à Yaoundé, boutique consoles PS5/PS4/PS3/Xbox/Nintendo, réparation et tournois eSport.",
+        "House Game Cameroun à Yaoundé : Gaming Center, Boutique consoles & accessoires, compétitions eSport officielles, réparation atelier et Divertissement.",
       telephone: phone,
       email,
       logo: {
@@ -503,6 +503,9 @@ export function applyPageSeo(params: ApplySeoParams) {
       "@type": ["EntertainmentBusiness", "Store"],
       "@id": `${SITE_ORIGIN}/#localbusiness`,
       name: "HOUSE GAME CAMEROUN",
+      description:
+        "Gaming Center, Boutique gaming (PS5, PS4, Xbox, Nintendo), tournois eSport officiels et espace de Divertissement à Yaoundé, Cameroun.",
+      knowsAbout: ["Gaming Center", "Boutique Gaming", "eSport", "Divertissement", "Réparation Consoles"],
       url: SITE_ORIGIN,
       image: DEFAULT_OG_IMAGE,
       telephone: phone,
@@ -540,6 +543,8 @@ export function applyPageSeo(params: ApplySeoParams) {
       "@id": `${SITE_ORIGIN}/#website`,
       url: SITE_ORIGIN,
       name: "HOUSE GAME CAMEROUN",
+      description:
+        "Portail officiel House Game Cameroun : Gaming Center, Boutique, eSport et Divertissement.",
       inLanguage: "fr-CM",
       publisher: { "@id": `${SITE_ORIGIN}/#organization` },
       potentialAction: {

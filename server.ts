@@ -1919,14 +1919,14 @@ function resolveRouteSeoMeta(reqPath: string) {
 
   const routeMap: Record<string, { title: string; description: string }> = {
     "/": {
-      title: "HOUSE GAME Cameroun – Gaming Center, Boutique PS5/PS4 & eSport Yaoundé",
+      title: "HOUSE GAME Cameroun – Gaming Center, Boutique, eSport & Divertissement",
       description:
-        "HOUSE GAME Yaoundé (Derrière Total Jouvence) : salle de jeux vidéo PS5/VR, boutique consoles PS4/PS5/Xbox/Nintendo, manettes, réparation atelier et tournois eSport au Cameroun.",
+        "House Game Cameroun à Yaoundé : Gaming Center (PS5, VR, PC), Boutique consoles & accessoires, tournois eSport officiels et Divertissement gaming.",
     },
     "/qui-sommes-nous": {
-      title: "Qui sommes-nous ? Gaming Center & Équipe | HOUSE GAME Yaoundé Cameroun",
+      title: "Qui sommes-nous ? Gaming Center & Divertissement | HOUSE GAME Cameroun",
       description:
-        "Découvrez HOUSE GAME SARL à Yaoundé (Derrière Total Jouvence) : photos de notre salle gaming, notre équipe et notre vision du jeu vidéo et de l'eSport au Cameroun.",
+        "Découvrez HOUSE GAME SARL à Yaoundé : Gaming Center, Boutique consoles, tournois eSport, réparation atelier et espace de Divertissement au Cameroun.",
     },
     "/boutique": {
       title: "Boutique Jeux Vidéo Cameroun : PS5, PS4, PS3, Xbox & Accessoires | HOUSE GAME",
@@ -1934,14 +1934,14 @@ function resolveRouteSeoMeta(reqPath: string) {
         "Achetez vos consoles PS5, PS4, PS3, Xbox, Nintendo, manettes officielles, jeux vidéo et accessoires gaming certifiés à Yaoundé chez HOUSE GAME Cameroun.",
     },
     "/activites": {
-      title: "Salle de Jeux Vidéo à Yaoundé & Gaming Center | Activités HOUSE GAME",
+      title: "Gaming Center Yaoundé & Divertissement | Salle de Jeux HOUSE GAME Cameroun",
       description:
-        "Jouez sur PS5, PS4, PC gaming, réalité virtuelle (VR), rétro gaming et Just Dance dans notre Gaming Center derrière Total Jouvence à Yaoundé, Cameroun.",
+        "Jouez sur PS5, PS4, PC gaming, réalité virtuelle (VR), rétro gaming et Just Dance dans notre Gaming Center & espace Divertissement à Yaoundé, Cameroun.",
     },
     "/evenements": {
-      title: "HG Event : Événements Gaming & Culture Geek à Yaoundé | HOUSE GAME",
+      title: "Divertissement & Événements Gaming Yaoundé (HG Event) | HOUSE GAME Cameroun",
       description:
-        "Apéro Gaming, House Game Day, HG Challenge, Afro-Respawn et Fashion Week Otaku : vivez les grands événements gaming au Cameroun avec HOUSE GAME.",
+        "Apéro Gaming, House Game Day, HG Challenge, Afro-Respawn et Fashion Week Otaku : vivez le meilleur du Divertissement gaming au Cameroun avec HOUSE GAME.",
     },
     "/campus": {
       title: "HG Campus : Formation Gaming, Streaming & Métiers Numériques | HOUSE GAME",
