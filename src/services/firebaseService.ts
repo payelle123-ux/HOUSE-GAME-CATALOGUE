@@ -965,18 +965,11 @@ export function subscribeToHomeContent(
       const snap = await getDoc(docRef);
       if (snap.exists()) {
         const data = snap.data() as HomeContent;
-        let banner = data.bannerImage;
-        if (
-          !banner ||
-          banner.includes("photo-1542751371-adc38448a05e") ||
-          banner.includes("house_game_banner_1789577924653")
-        ) {
-          banner = INITIAL_HOME_CONTENT.bannerImage;
-        }
         return {
           ...INITIAL_HOME_CONTENT,
           ...data,
-          bannerImage: banner,
+          bannerImage: "",
+          bannerVideoUrl: typeof data.bannerVideoUrl === "string" ? data.bannerVideoUrl : "",
           partners: Array.isArray(data.partners) ? data.partners : INITIAL_HOME_CONTENT.partners,
           hiddenTabs: Array.isArray(data.hiddenTabs) ? data.hiddenTabs : [],
           socialLinks: {
@@ -1038,6 +1031,26 @@ export async function updateBannerImageCloud(bannerImage: string): Promise<void>
   try {
     const docRef = doc(db, HOME_COLL, HOME_DOC_ID);
     await setDoc(docRef, { bannerImage, updatedAt: Date.now() }, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${HOME_COLL}/${HOME_DOC_ID}`);
+  }
+}
+
+export async function updateBannerVideoCloud(bannerVideoUrl: string): Promise<void> {
+  const current = getCachedOrLocal("home_content", "hg_home_content_v3", DEFAULT_TTLS.HOME_CONTENT, loadHomeContent);
+  const updated = { ...current, bannerVideoUrl, bannerImage: "" };
+
+  firestoreCache.set("home_content", updated, DEFAULT_TTLS.HOME_CONTENT);
+  saveHomeContent(updated);
+  homeSubscribers.forEach((cb) => {
+    try { cb(updated); } catch { /* ignore */ }
+  });
+
+  if (firestoreCache.isWriteQuotaCoolingDown()) return;
+
+  try {
+    const docRef = doc(db, HOME_COLL, HOME_DOC_ID);
+    await setDoc(docRef, { bannerVideoUrl, bannerImage: "", updatedAt: Date.now() }, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `${HOME_COLL}/${HOME_DOC_ID}`);
   }

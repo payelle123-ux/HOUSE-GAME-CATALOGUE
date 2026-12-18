@@ -343,6 +343,7 @@ export function applyPageSeo(params: ApplySeoParams) {
     homeContent.socialLinks?.facebook,
     homeContent.socialLinks?.instagram,
     homeContent.socialLinks?.tiktok,
+    homeContent.socialLinks?.youtube,
   ]
     .map((u) => (u || "").trim())
     .filter(Boolean);

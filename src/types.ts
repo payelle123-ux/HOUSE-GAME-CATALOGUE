@@ -328,6 +328,7 @@ export interface SocialPlatforms {
   facebook?: string;
   instagram?: string;
   tiktok?: string;
+  youtube?: string;
 }
 
 export interface VenuePhoto {
@@ -353,6 +354,7 @@ export interface HomeContent {
   heroSubtitle: string;
   presentationText: string;
   bannerImage: string;
+  bannerVideoUrl?: string;
   stats: HomeStat[];
   partners?: HomePartner[];
   aboutText?: string;

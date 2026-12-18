@@ -2115,6 +2115,230 @@ app.post("/api/esport/partner-logos", async (req: Request, res: Response) => {
   }
 });
 
+// ==================== HOME VIDEO BANNER STORAGE & RANGE STREAMING ====================
+const BANNER_MEDIA_DIR = path.resolve(__dirname, ".hg_media");
+const BANNER_VIDEO_META_FILE = path.resolve(__dirname, ".hg_home_banner_video.json");
+const SAFE_BANNER_VIDEO_REGEX = /^banner_video_[0-9]+\.(mp4|webm|mov|m4v|ogv)$/;
+
+function getVideoMimeForExt(ext: string): string {
+  switch (ext.toLowerCase()) {
+    case "webm":
+      return "video/webm";
+    case "mov":
+      return "video/quicktime";
+    case "ogv":
+      return "video/ogg";
+    case "m4v":
+    case "mp4":
+    default:
+      return "video/mp4";
+  }
+}
+
+function inferVideoExt(contentTypeHeader: string, filenameHeader: string): string | null {
+  const ct = contentTypeHeader.toLowerCase().split(";")[0].trim();
+  if (ct === "video/mp4" || ct === "video/x-m4v") return "mp4";
+  if (ct === "video/webm") return "webm";
+  if (ct === "video/quicktime") return "mov";
+  if (ct === "video/ogg") return "ogv";
+  const extMatch = filenameHeader.toLowerCase().match(/\.(mp4|webm|mov|m4v|ogv)$/);
+  return extMatch ? extMatch[1] : null;
+}
+
+function readBannerVideoDiskMeta(): { bannerVideoUrl: string; filename?: string; updatedAt: number } | null {
+  try {
+    if (!fs.existsSync(BANNER_VIDEO_META_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(BANNER_VIDEO_META_FILE, "utf8"));
+    const url = typeof raw?.bannerVideoUrl === "string" ? raw.bannerVideoUrl.trim() : "";
+    if (!url) return null;
+    if (url.startsWith("/api/media/banner-video/")) {
+      const fname = decodeURIComponent(url.replace("/api/media/banner-video/", ""));
+      if (!SAFE_BANNER_VIDEO_REGEX.test(fname) || !fs.existsSync(path.join(BANNER_MEDIA_DIR, fname))) {
+        return null;
+      }
+    }
+    return { bannerVideoUrl: url, filename: raw?.filename, updatedAt: Number(raw?.updatedAt) || Date.now() };
+  } catch {
+    return null;
+  }
+}
+
+function cleanupOldBannerVideoFiles(keepFilename?: string): void {
+  try {
+    if (!fs.existsSync(BANNER_MEDIA_DIR)) return;
+    for (const entry of fs.readdirSync(BANNER_MEDIA_DIR)) {
+      if (SAFE_BANNER_VIDEO_REGEX.test(entry) && entry !== keepFilename) {
+        try {
+          fs.unlinkSync(path.join(BANNER_MEDIA_DIR, entry));
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+app.get("/api/home/banner-video", async (_req: Request, res: Response) => {
+  try {
+    const disk = readBannerVideoDiskMeta();
+    if (disk?.bannerVideoUrl) {
+      return res.json({ ok: true, bannerVideoUrl: disk.bannerVideoUrl, source: "disk" });
+    }
+    const homeDoc = await fetchFirestoreDoc("home_content", "overview");
+    const dbUrl = typeof homeDoc?.bannerVideoUrl === "string" ? homeDoc.bannerVideoUrl.trim() : "";
+    if (dbUrl.startsWith("/api/media/banner-video/")) {
+      const fname = decodeURIComponent(dbUrl.replace("/api/media/banner-video/", ""));
+      if (!SAFE_BANNER_VIDEO_REGEX.test(fname) || !fs.existsSync(path.join(BANNER_MEDIA_DIR, fname))) {
+        return res.json({ ok: true, bannerVideoUrl: "", source: "missing_file" });
+      }
+    }
+    return res.json({ ok: true, bannerVideoUrl: dbUrl, source: dbUrl ? "firestore" : "empty" });
+  } catch (err) {
+    console.warn("[HOME] GET /api/home/banner-video error:", err);
+    return res.json({ ok: false, bannerVideoUrl: "" });
+  }
+});
+
+app.post(
+  "/api/home/banner-video",
+  express.raw({ type: ["video/*", "application/octet-stream"], limit: "60mb" }),
+  async (req: Request, res: Response) => {
+    try {
+      const auth = await requireMarketingAdminAuth(req);
+      if (!auth.ok) {
+        const denied = auth as { ok: false; status: number; error: string };
+        return res.status(denied.status).json({ ok: false, error: denied.error });
+      }
+      const buf = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!buf || buf.length === 0) {
+        return res.status(400).json({ ok: false, error: "Fichier vidéo vide ou invalide." });
+      }
+      if (buf.length > 60 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: "La vidéo dépasse la limite de 60 Mo." });
+      }
+
+      const contentType = String(req.headers["content-type"] || "");
+      const origName = String(req.headers["x-filename"] || "");
+      const ext = inferVideoExt(contentType, origName);
+      if (!ext) {
+        return res.status(400).json({
+          ok: false,
+          error: "Format vidéo non pris en charge. Utilisez MP4, WebM, MOV, M4V ou OGV.",
+        });
+      }
+
+      if (!fs.existsSync(BANNER_MEDIA_DIR)) {
+        fs.mkdirSync(BANNER_MEDIA_DIR, { recursive: true });
+      }
+
+      const filename = `banner_video_${Date.now()}.${ext}`;
+      const targetPath = path.join(BANNER_MEDIA_DIR, filename);
+      fs.writeFileSync(targetPath, buf);
+      cleanupOldBannerVideoFiles(filename);
+
+      const bannerVideoUrl = `/api/media/banner-video/${encodeURIComponent(filename)}`;
+      fs.writeFileSync(
+        BANNER_VIDEO_META_FILE,
+        JSON.stringify({ bannerVideoUrl, filename, size: buf.length, updatedAt: Date.now() }, null, 2),
+        "utf8"
+      );
+
+      await upsertFirestoreDoc("home_content", "overview", {
+        bannerVideoUrl,
+        bannerImage: "",
+        updatedAt: Date.now(),
+      });
+
+      return res.json({
+        ok: true,
+        bannerVideoUrl,
+        filename,
+        size: buf.length,
+        mimeType: getVideoMimeForExt(ext),
+      });
+    } catch (err: any) {
+      console.warn("[HOME] POST /api/home/banner-video error:", err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Impossible d'enregistrer la vidéo sur le serveur.",
+      });
+    }
+  }
+);
+
+app.delete("/api/home/banner-video", async (req: Request, res: Response) => {
+  try {
+    const auth = await requireMarketingAdminAuth(req);
+    if (!auth.ok) {
+      const denied = auth as { ok: false; status: number; error: string };
+      return res.status(denied.status).json({ ok: false, error: denied.error });
+    }
+    cleanupOldBannerVideoFiles();
+    try {
+      if (fs.existsSync(BANNER_VIDEO_META_FILE)) {
+        fs.unlinkSync(BANNER_VIDEO_META_FILE);
+      }
+    } catch {
+      // ignore
+    }
+    await upsertFirestoreDoc("home_content", "overview", {
+      bannerVideoUrl: "",
+      bannerImage: "",
+      updatedAt: Date.now(),
+    });
+    return res.json({ ok: true });
+  } catch (err: any) {
+    console.warn("[HOME] DELETE /api/home/banner-video error:", err);
+    return res.status(500).json({ ok: false, error: err?.message || "Erreur lors de la suppression." });
+  }
+});
+
+app.get("/api/media/banner-video/:filename", (req: Request, res: Response) => {
+  try {
+    const filename = String(req.params.filename || "");
+    if (!SAFE_BANNER_VIDEO_REGEX.test(filename)) {
+      return res.status(400).send("Invalid media filename");
+    }
+    const filePath = path.join(BANNER_MEDIA_DIR, filename);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).send("Video not found");
+    }
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const ext = filename.split(".").pop() || "mp4";
+    const mimeType = getVideoMimeForExt(ext);
+    const range = req.headers.range;
+
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+
+    if (range) {
+      const parts = range.replace(/bytes=/, "").split("-");
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? Math.min(parseInt(parts[1], 10), total - 1) : total - 1;
+      if (Number.isNaN(start) || start >= total || start > end) {
+        res.status(416).setHeader("Content-Range", `bytes */${total}`);
+        return res.end();
+      }
+      const chunkSize = end - start + 1;
+      res.status(206);
+      res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+      res.setHeader("Content-Length", String(chunkSize));
+      const stream = fs.createReadStream(filePath, { start, end });
+      return stream.pipe(res);
+    }
+
+    res.setHeader("Content-Length", String(total));
+    return fs.createReadStream(filePath).pipe(res);
+  } catch (err) {
+    console.warn("[HOME] GET /api/media/banner-video error:", err);
+    return res.status(500).send("Stream error");
+  }
+});
+
 app.get("/robots.txt", (_req: Request, res: Response) => {
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.send(

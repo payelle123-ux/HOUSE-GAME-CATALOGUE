@@ -56,22 +56,24 @@ export const HomeContentModal: React.FC<HomeContentModalProps> = ({
   const [heroTitle, setHeroTitle] = useState(homeContent.heroTitle);
   const [heroSubtitle, setHeroSubtitle] = useState(homeContent.heroSubtitle);
   const [presentationText, setPresentationText] = useState(homeContent.presentationText);
-  const [bannerImage, setBannerImage] = useState(homeContent.bannerImage);
+  const [bannerVideoUrl, setBannerVideoUrl] = useState(homeContent.bannerVideoUrl || "");
   const [stats, setStats] = useState<HomeStat[]>(homeContent.stats || []);
   const [facebookUrl, setFacebookUrl] = useState(homeContent.socialLinks?.facebook || "");
   const [instagramUrl, setInstagramUrl] = useState(homeContent.socialLinks?.instagram || "");
   const [tiktokUrl, setTiktokUrl] = useState(homeContent.socialLinks?.tiktok || "");
+  const [youtubeUrl, setYoutubeUrl] = useState(homeContent.socialLinks?.youtube || "");
 
   useEffect(() => {
     if (isOpen) {
       setHeroTitle(homeContent.heroTitle);
       setHeroSubtitle(homeContent.heroSubtitle);
       setPresentationText(homeContent.presentationText);
-      setBannerImage(homeContent.bannerImage);
+      setBannerVideoUrl(homeContent.bannerVideoUrl || "");
       setStats(homeContent.stats || []);
       setFacebookUrl(homeContent.socialLinks?.facebook || "");
       setInstagramUrl(homeContent.socialLinks?.instagram || "");
       setTiktokUrl(homeContent.socialLinks?.tiktok || "");
+      setYoutubeUrl(homeContent.socialLinks?.youtube || "");
     }
   }, [isOpen, homeContent]);
 
@@ -98,12 +100,14 @@ export const HomeContentModal: React.FC<HomeContentModalProps> = ({
       heroTitle,
       heroSubtitle,
       presentationText,
-      bannerImage,
+      bannerImage: "",
+      bannerVideoUrl: bannerVideoUrl.trim(),
       stats,
       socialLinks: {
         facebook: facebookUrl.trim(),
         instagram: instagramUrl.trim(),
         tiktok: tiktokUrl.trim(),
+        youtube: youtubeUrl.trim(),
       },
     });
     onClose();
@@ -147,48 +151,16 @@ export const HomeContentModal: React.FC<HomeContentModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-[#A0AEC0] mb-1 font-bold">Image de Bannière d'accueil :</label>
-            <div className="space-y-2">
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={bannerImage}
-                  onChange={(e) => setBannerImage(e.target.value)}
-                  placeholder="URL de l'image ou importez un fichier..."
-                  className="flex-1 rounded-lg border border-white/15 bg-[#141824] px-3 py-2.5 text-white focus:border-amber-400 focus:outline-none text-xs"
-                />
-                <label className="cursor-pointer flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition">
-                  <Upload size={14} />
-                  <span>Importer</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        try {
-                          const compressed = await compressImage(file, 1300, 0.78);
-                          setBannerImage(compressed);
-                        } catch (err) {
-                          console.error("Error compressing banner:", err);
-                        }
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-              {bannerImage && (
-                <div className="relative overflow-hidden rounded-lg border border-white/10 bg-black/40 h-24 flex items-center justify-center">
-                  <img
-                    src={bannerImage}
-                    alt="Aperçu Bannière"
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-              )}
-            </div>
+            <label className="block text-[#A0AEC0] mb-1 font-bold">
+              Vidéo de Bannière d&apos;accueil (URL MP4/WebM ou YouTube/Vimeo) :
+            </label>
+            <input
+              type="text"
+              value={bannerVideoUrl}
+              onChange={(e) => setBannerVideoUrl(e.target.value)}
+              placeholder="https://... (ou utilisez le bouton « Ajouter une vidéo » sur l'accueil)"
+              className="w-full rounded-lg border border-white/15 bg-[#141824] px-3 py-2.5 text-white focus:border-amber-400 focus:outline-none text-xs"
+            />
           </div>
 
           <div>
@@ -202,7 +174,7 @@ export const HomeContentModal: React.FC<HomeContentModalProps> = ({
             />
           </div>
 
-          {/* Nos Plateformes (Facebook, Instagram, TikTok) */}
+          {/* Nos Plateformes (Facebook, Instagram, TikTok, YouTube) */}
           <div className="space-y-3 border-t border-white/10 pt-4">
             <label className="block text-white font-bold">Liens Nos Plateformes (Réseaux Sociaux) :</label>
             <div className="grid grid-cols-1 gap-2.5">
@@ -226,6 +198,13 @@ export const HomeContentModal: React.FC<HomeContentModalProps> = ({
                 onChange={(e) => setTiktokUrl(e.target.value)}
                 placeholder="Lien TikTok (https://www.tiktok.com/@...)"
                 className="w-full rounded-lg border border-white/15 bg-[#141824] px-3 py-2 text-white focus:border-cyan-400 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={youtubeUrl}
+                onChange={(e) => setYoutubeUrl(e.target.value)}
+                placeholder="Lien YouTube (https://www.youtube.com/@...)"
+                className="w-full rounded-lg border border-white/15 bg-[#141824] px-3 py-2 text-white focus:border-red-500 focus:outline-none"
               />
             </div>
           </div>

@@ -99,6 +99,7 @@ import {
   subscribeToHomeContent,
   saveHomeContentCloud,
   updateBannerImageCloud,
+  updateBannerVideoCloud,
   subscribeToActivities,
   saveActivitiesCloud,
   subscribeToActivitiesBanner,
@@ -1467,6 +1468,7 @@ export default function App() {
             homeContent={homeContent}
             shopInfo={shopInfo}
             isAdmin={isAdmin}
+            adminToken={adminToken}
             onOpenEditHome={() => setIsEditHomeOpen(true)}
             onNavigateTab={(tabId) => navigateToTab(tabId)}
             onSaveHomeContent={handleSaveHomeContent}
@@ -1478,6 +1480,17 @@ export default function App() {
                  await updateBannerImageCloud(newUrl);
               } catch (err) {
                 console.error("Erreur lors de la synchronisation Firestore de la bannière:", err);
+                throw err;
+              }
+            }}
+            onUpdateBannerVideo={async (newVideoUrl) => {
+              const updated = { ...homeContent, bannerVideoUrl: newVideoUrl, bannerImage: "" };
+              setHomeContent(updated);
+              saveHomeContent(updated);
+              try {
+                await updateBannerVideoCloud(newVideoUrl);
+              } catch (err) {
+                console.error("Erreur lors de la synchronisation Firestore de la bannière vidéo:", err);
                 throw err;
               }
             }}

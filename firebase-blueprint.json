@@ -131,6 +131,7 @@
         "stats": { "type": "array", "items": { "type": "object" } },
         "values": { "type": "array", "items": { "type": "object" } },
         "bannerImage": { "type": "string" },
+        "bannerVideoUrl": { "type": "string" },
         "aboutText": { "type": "string" },
         "partners": { "type": "array", "items": { "type": "object" } },
         "socialLinks": { "type": "object" }

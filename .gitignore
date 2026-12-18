@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 .hg_esport_partner_logos.json
+.hg_home_banner_video.json
+.hg_media/

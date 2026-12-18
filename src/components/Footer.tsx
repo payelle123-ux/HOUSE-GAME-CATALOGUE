@@ -53,6 +53,7 @@ export const Footer: React.FC<FooterProps> = ({
   const fbUrl = normalizeUrl(socialLinks?.facebook);
   const igUrl = normalizeUrl(socialLinks?.instagram);
   const ttUrl = normalizeUrl(socialLinks?.tiktok);
+  const ytUrl = normalizeUrl(socialLinks?.youtube);
 
   return (
     <footer id="main-footer" className="border-t border-white/10 bg-[#050609] text-[#7C8798]">
@@ -71,7 +72,7 @@ export const Footer: React.FC<FooterProps> = ({
                 <span>Matériel certifié & Garantie constructeur</span>
               </span>
             </div>
-            {(fbUrl || igUrl || ttUrl) && (
+            {(fbUrl || igUrl || ttUrl || ytUrl) && (
               <div className="flex flex-wrap items-center gap-2 pt-2 font-['JetBrains_Mono'] text-[11px]">
                 {fbUrl && (
                   <a
@@ -103,6 +104,17 @@ export const Footer: React.FC<FooterProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-2.5 py-1 text-cyan-300 hover:bg-cyan-500 hover:text-black transition"
                   >
                     <span>TikTok</span>
+                    <ExternalLink size={10} />
+                  </a>
+                )}
+                {ytUrl && (
+                  <a
+                    href={ytUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-red-400 hover:bg-red-600 hover:text-white transition"
+                  >
+                    <span>YouTube</span>
                     <ExternalLink size={10} />
                   </a>
                 )}

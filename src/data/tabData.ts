@@ -12,7 +12,6 @@ import {
   VenuePhoto,
   TeamMember,
 } from "../types";
-import { OFFICIAL_BANNER_SRC } from "./logo";
 
 export const INITIAL_TICKER_ITEMS: TickerItem[] = [
   {
@@ -60,7 +59,8 @@ export const INITIAL_HOME_CONTENT: HomeContent = {
     "Fondée par des passionnés de jeux vidéo, HOUSE GAME est la référence incontournable pour la communauté des gamers. Nous combinons un catalogue complet des dernières consoles de salon (PlayStation 5, Xbox Series, Nintendo Switch), un atelier technique de réparation de pointe (micro-soudure HDMI, dérive joystick Hall Effect, maintenance thermique) et l'organisation régulière de tournois Esport officiels avec cash prizes garantis.",
   aboutText:
     "House Game est né d'une vision ambitieuse : offrir aux joueurs et passionnés de la région un écosystème 100% dédié au jeu vidéo, fondé sur l'authenticité certifiée, la performance technique et le rassemblement communautaire. Que vous cherchiez la dernière console next-gen scellée d'origine, un accessoire introuvable, une réparation électronique haute précision sous microscope ou une arène pour mesurer vos talents esportifs, l'équipe House Game met son expertise et sa passion au service de votre expérience.",
-  bannerImage: OFFICIAL_BANNER_SRC,
+  bannerImage: "",
+  bannerVideoUrl: "",
   stats: [
     {
       label: "CONSOLES LIVRÉES",
@@ -88,6 +88,7 @@ export const INITIAL_HOME_CONTENT: HomeContent = {
     facebook: "",
     instagram: "",
     tiktok: "",
+    youtube: "",
   },
 };
 
